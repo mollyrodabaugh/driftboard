@@ -261,10 +261,20 @@ const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:2
 function typoCSS(it){let c='';if(it.lh==='normal')c+='line-height:normal;';else if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
   if(it.ls)c+=`letter-spacing:${+it.ls}px;`;const tt={upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case];if(tt)c+=`text-transform:${tt};`;
   if(it.autosize==='width')c+='white-space:pre;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
-function paraHTML(it){const txt=String(it.text??'');if(!(+it.ps>0)||!txt.includes('\n'))return esc(txt);const ps=txt.split('\n');return ps.map((p,i)=>`<div style="${i<ps.length-1?`margin-bottom:${+it.ps}px;`:''}flex-shrink:0">${esc(p)||'&#8203;'}</div>`).join('')}
+// one HTML string per \n-separated line (keeps rich-text runs)
+function lineHTMLs(it){if(it.runs&&it.runs.length){const out=[[]];for(const r of it.runs){const parts=String(r.text??'').split('\n');parts.forEach((t,i)=>{if(i)out.push([]);if(t)out[out.length-1].push({...r,text:t})})}return out.map(seg=>seg.length?runsHTML(seg):'')}
+  return String(it.text??'').split('\n').map(esc)}
+// lines:[{list:'bullet'|'number',indent}|null] (one per line) and ps paragraph spacing → block per line with hanging indent
+function paraHTML(it){const hasLists=Array.isArray(it.lines)&&it.lines.some(Boolean);const txt=String(it.text??'');
+  if(!hasLists&&(!(+it.ps>0)||!txt.includes('\n')))return it.runs&&it.runs.length?runsHTML(it.runs):esc(txt);
+  const ls=lineHTMLs(it);const counters=[];
+  return ls.map((h,i)=>{const L=hasLists?it.lines[i]:null;const ind=Math.max(0,+(L&&L.indent)||0);let st=`flex-shrink:0;${i<ls.length-1&&+it.ps>0?`margin-bottom:${+it.ps}px;`:''}`;
+    if(L&&(L.list==='bullet'||L.list==='number')){counters.length=ind+1;let mark='•';if(L.list==='number'){counters[ind]=(counters[ind]||0)+1;mark=counters[ind]+'.'}else counters[ind]=0;
+      return`<div style="${st}position:relative;padding-left:${(ind+1)*1.5}em"><span style="position:absolute;left:${ind*1.5}em;width:1.3em;text-align:right">${mark}</span>${h||'&#8203;'}</div>`}
+    counters.length=0;return`<div style="${st}${ind?`padding-left:${ind*1.5}em;`:''}">${h||'&#8203;'}</div>`}).join('')}
 function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it.align};`:'';const va=it.valign?`justify-content:${{top:'flex-start',middle:'center',bottom:'flex-end'}[it.valign]};`:'';
   const ff=fontCSS(it);
-  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${it.runs&&it.runs.length?runsHTML(it.runs):paraHTML(it)}</div></foreignObject>`}
+  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${paraHTML(it)}</div></foreignObject>`}
 const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
 /* ---------- fonts: any family name + weight 100–900 ---------- */
 const TEXTY=i=>i.text!=null||['text','sticky','rect','ellipse','diamond','table','code',...['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron']].includes(i.type);
@@ -678,7 +688,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
   return ctx.items.filter(i=>ids.has(i.id))}
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
-function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if(+it.ps>0&&String(it.text||'').includes('\n'))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
+function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if((+it.ps>0&&String(it.text||'').includes('\n'))||(Array.isArray(it.lines)&&it.lines.some(Boolean)))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
 function fitText(it){it.h=Math.max(measureText(it),defFs(it)*1.3)}
 
 /* ---------- text editing ---------- */

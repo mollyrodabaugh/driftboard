@@ -62,6 +62,8 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `weight`: 100–900 (400 regular, 700 bold). `bold:true` still works and means 700.
 - `italic:true`.
 - Typography (1.7.1) on text, sticky, shapes: `lh` line height in px or `'normal'` (the font's own metrics, like Figma Auto; 1.7.2), or `lhp` (≤4 = multiplier, otherwise percent, e.g. 150); `ls` letter spacing px; `case:'upper'|'lower'|'title'`; `ps` paragraph spacing px (between lines separated by \n, plain text only); `valign:'top'|'middle'|'bottom'` also on plain text; `autosize:'width'` (no wrapping), `'height'` (box grows with text) or `'none'` (fixed box). Plain text is never clipped to its box; `overflow:'hidden'|'visible'` overrides on any item. Fixed-size text (`autosize:'none'` or `'width'`) keeps its h.
+- Lists (1.7.3): `lines:[{list:'bullet'|'number', indent:0..n} | null, …]`, one entry per \n-separated line (works with runs). Hanging indent of 1.5em per level; numbers count up within consecutive numbered lines at the same level (nested lines don't reset them; a plain line does).
+- Slide backgrounds: `bg` is a solid colour only. For a gradient or image background, put a full-slide (1920×1080) rect/image first in the slide's items.
 - These also work per run: `runs:[{text, font, weight, italic, …}]`, and on table cells.
 
 ## Layers, clipping and masks (1.6)
