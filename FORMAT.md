@@ -61,6 +61,7 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `font`: any font family name, e.g. `"Inter"`, `"Caveat"`, `"Roboto Mono"` (or the presets `''` sans, `'serif'`, `'mono'`). Fonts installed on the computer are used directly; other families are loaded from Google Fonts when online (most Figma fonts are there), otherwise a system sans is used.
 - `weight`: 100–900 (400 regular, 700 bold). `bold:true` still works and means 700.
 - `italic:true`.
+- Typography (1.7.1) on text, sticky, shapes: `lh` line height in px, or `lhp` (≤4 = multiplier, otherwise percent, e.g. 150); `ls` letter spacing px; `case:'upper'|'lower'|'title'`; `ps` paragraph spacing px (between lines separated by \n, plain text only); `valign:'top'|'middle'|'bottom'` also on plain text; `autosize:'width'` (no wrapping), `'height'` (box grows with text) or `'none'` (fixed box). Plain text is never clipped to its box; `overflow:'hidden'|'visible'` overrides on any item. Fixed-size text (`autosize:'none'` or `'width'`) keeps its h.
 - These also work per run: `runs:[{text, font, weight, italic, …}]`, and on table cells.
 
 ## Layers, clipping and masks (1.6)

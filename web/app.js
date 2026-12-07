@@ -257,9 +257,14 @@ function relayoutMembership(moved){if(mode==='jam')return;const frames=ctx.items
 
 /* ---------- rendering ---------- */
 const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:24}[it.type]||(mode==='present'?36:18));
+// Figma-style typography: lh (px) or lhp (multiplier ≤4, else percent), ls letter spacing px, case, autosize, overflow
+function typoCSS(it){let c='';if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
+  if(it.ls)c+=`letter-spacing:${+it.ls}px;`;const tt={upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case];if(tt)c+=`text-transform:${tt};`;
+  if(it.autosize==='width')c+='white-space:pre;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
+function paraHTML(it){const txt=String(it.text??'');if(!(+it.ps>0)||!txt.includes('\n'))return esc(txt);const ps=txt.split('\n');return ps.map((p,i)=>`<div style="${i<ps.length-1?`margin-bottom:${+it.ps}px;`:''}flex-shrink:0">${esc(p)||'&#8203;'}</div>`).join('')}
 function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it.align};`:'';const va=it.valign?`justify-content:${{top:'flex-start',middle:'center',bottom:'flex-end'}[it.valign]};`:'';
   const ff=fontCSS(it);
-  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}color:${it.ink||'#1f1d1a'}">${it.runs&&it.runs.length?runsHTML(it.runs):esc(it.text)}</div></foreignObject>`}
+  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${it.runs&&it.runs.length?runsHTML(it.runs):paraHTML(it)}</div></foreignObject>`}
 const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
 /* ---------- fonts: any family name + weight 100–900 ---------- */
 const TEXTY=i=>i.text!=null||['text','sticky','rect','ellipse','diamond','table','code',...['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron']].includes(i.type);
@@ -280,7 +285,7 @@ function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))ret
     l.onload=()=>document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()});document.head.appendChild(l)};
   setTimeout(go,0)}
 async function loadLocalFonts(){if(localFonts)return localFonts;localFonts=new Set();try{if(window.queryLocalFonts){const fs=await queryLocalFonts();fs.forEach(x=>localFonts.add(x.family))}}catch(e){}localFonts.list=[...localFonts].sort((a,b)=>a.localeCompare(b));localFonts.lower=new Set(localFonts.list.map(x=>x.toLowerCase()));localFonts.has=x=>localFonts.lower.has(String(x).toLowerCase());return localFonts}
-function refitTexts(){if(!ctx)return;let ch=false;for(const i of ctx.items)if(i.type==='text'&&i.font){const h=i.h;fitText(i);if(i.h!==h)ch=true}if(ch)render()}
+function refitTexts(){if(!ctx)return;let ch=false;for(const i of ctx.items)if(i.type==='text'&&i.font&&(!i.autosize||i.autosize==='height')){const h=i.h;fitText(i);if(i.h!==h)ch=true}if(ch)render()}
 function usedFonts(){const set=new Set();const add=t=>{if(t&&t.font&&!FONTS[t.font])set.add(t.font)};for(const f of S.files)for(const list of itemLists(f))for(const i of list){add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set].sort((a,b)=>a.localeCompare(b))}
 const WEIGHTS=[[100,'Thin'],[200,'Extra light'],[300,'Light'],[400,'Regular'],[500,'Medium'],[600,'Semibold'],[700,'Bold'],[800,'Extra bold'],[900,'Black']];
 // font picker popup: In your boards / On this computer / Web fonts, with search
@@ -673,7 +678,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
   return ctx.items.filter(i=>ids.has(i.id))}
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
-function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}height:auto`;d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
+function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if(+it.ps>0&&String(it.text||'').includes('\n'))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
 function fitText(it){it.h=Math.max(measureText(it),defFs(it)*1.3)}
 
 /* ---------- text editing ---------- */
@@ -697,7 +702,7 @@ function placeEditor(){if(!editing)return;const it=editing;const z=view.z;
   let b=bbox(it);if(it.type==='diamond')b={...b,x:b.x+b.w*.15,w:b.w*.7};const p=toS(b.x,b.y);const fs=defFs(it)*z;
   const pad=it.type==='sticky'?14*z:it.type==='text'?0:10*z;
   const ta=it.align||((it.type==='sticky'||it.type==='text')?'left':'center');
-  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:String(weightOf(it)||400),fontStyle:it.italic?'italic':'normal',fontFamily:it.font?fontStack(it.font):'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
+  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:String(weightOf(it)||400),fontStyle:it.italic?'italic':'normal',fontFamily:it.font?fontStack(it.font):'',lineHeight:+it.lh>0?(it.lh*z)+'px':+it.lhp>0?String(+it.lhp<=4?+it.lhp:+it.lhp/100):'',letterSpacing:it.ls?(it.ls*z)+'px':'',textTransform:{upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case]||'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
   if(!['sticky','text'].includes(it.type)&&(!it.valign||it.valign==='middle')){const lines=editor.value.split('\n').length;editor.style.paddingTop=Math.max(pad,(b.h*z-lines*fs*1.3)/2)+'px'}
 }
 editor.addEventListener('input',()=>{if(!editing)return;if(editing.type==='table'&&editCell){const cell=editing.cells[editCell.r][editCell.c];cell.text=editor.value;delete cell.runs;render();save();return}editing.text=editor.value;delete editing.runs;if(editing.type==='code'){const n=editor.value.split('\n').length;editing.h=Math.max(editing.h,n*(editing.fs||14)*1.5+52)}if(editing.type==='text')fitText(editing);placeEditor();render();save()});
