@@ -258,10 +258,46 @@ function relayoutMembership(moved){if(mode==='jam')return;const frames=ctx.items
 /* ---------- rendering ---------- */
 const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:24}[it.type]||(mode==='present'?36:18));
 function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it.align};`:'';const va=it.valign?`justify-content:${{top:'flex-start',middle:'center',bottom:'flex-end'}[it.valign]};`:'';
-  const ff=it.font==='serif'?'font-family:Georgia,"Times New Roman",serif;':it.font==='mono'?'font-family:ui-monospace,Menlo,Consolas,monospace;':'';
-  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.bold?'font-weight:700;':''}${it.italic?'font-style:italic;':''}${al}${va}${ff}color:${it.ink||'#1f1d1a'}">${it.runs&&it.runs.length?runsHTML(it.runs):esc(it.text)}</div></foreignObject>`}
-const FONTS={serif:'Georgia,"Times New Roman",serif',mono:'ui-monospace,Menlo,Consolas,monospace'};
-function runsHTML(runs){return runs.map(r=>{let st='';if(r.bold)st+='font-weight:700;';else if(r.bold===false)st+='font-weight:400;';if(r.italic)st+='font-style:italic;';const dec=[r.underline&&'underline',r.strike&&'line-through'].filter(Boolean).join(' ');if(dec)st+=`text-decoration:${dec};`;if(r.ink)st+=`color:${r.ink};`;if(r.fs)st+=`font-size:${+r.fs}px;`;if(r.font)st+=`font-family:${FONTS[r.font]||esc(r.font)};`;const t=esc(r.text);return r.link?`<a href="${esc(safeUrl(r.link))}" style="color:inherit;${st}">${t}</a>`:`<span style="${st}">${t}</span>`}).join('')}
+  const ff=fontCSS(it);
+  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}color:${it.ink||'#1f1d1a'}">${it.runs&&it.runs.length?runsHTML(it.runs):esc(it.text)}</div></foreignObject>`}
+const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
+/* ---------- fonts: any family name + weight 100–900 ---------- */
+const TEXTY=i=>i.text!=null||['text','sticky','rect','ellipse','diamond','table','code',...['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron']].includes(i.type);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-fontpick]');if(!b)return;e.preventDefault();e.stopPropagation();const its=[...sel].map(byId).filter(Boolean).filter(TEXTY);if(!its.length)return;fontPicker(b,its[0].font,f=>setFont(its,f))},true);
+document.addEventListener('change',e=>{const s=e.target.closest('[data-weight]');if(!s)return;const its=[...sel].map(byId).filter(Boolean).filter(TEXTY);if(its.length)setWeight(its,s.value)},true);
+const WEB_FONTS=['Inter','Roboto','Open Sans','Lato','Montserrat','Poppins','Nunito','Raleway','Work Sans','DM Sans','Manrope','Space Grotesk','IBM Plex Sans','Source Sans 3','Rubik','Karla','Outfit','Plus Jakarta Sans','Figtree','Playfair Display','Merriweather','Lora','DM Serif Display','Libre Baskerville','Fraunces','Bebas Neue','Oswald','Archivo Black','Caveat','Patrick Hand','Permanent Marker','Kalam','Gochi Hand','Shadows Into Light','Indie Flower','Architects Daughter','JetBrains Mono','IBM Plex Mono','Fira Code','Space Mono','Roboto Mono'];
+const GENERIC=new Set(['serif','sans-serif','monospace','cursive','system-ui']);
+let localFonts=null;const fontRequested=new Set();
+const fontStack=f=>!f?'':FONTS[f]||`'${String(f).replace(/["'\\<>;]/g,'')}',-apple-system,'Segoe UI',Roboto,sans-serif`;
+const weightOf=t=>+t.weight||(t.bold?700:0);
+// family + weight + italic as CSS
+function fontCSS(t){const w=weightOf(t);if(t.font)ensureFont(t.font);return(t.font?`font-family:${fontStack(t.font)};`:'')+(w?`font-weight:${w};`:t.bold===false?'font-weight:400;':'')}
+// fonts not installed on this computer are fetched once from Google Fonts (when online)
+function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))return;fontRequested.add(f);
+  const go=()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return;
+    const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family='+encodeURIComponent(f).replace(/%20/g,'+')+':ital,wght@0,100..900;1,100..900&display=swap';
+    l.onerror=()=>{const l2=document.createElement('link');l2.rel='stylesheet';l2.href='https://fonts.googleapis.com/css2?family='+encodeURIComponent(f).replace(/%20/g,'+')+'&display=swap';document.head.appendChild(l2)};
+    l.onload=()=>document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()});document.head.appendChild(l)};
+  setTimeout(go,0)}
+async function loadLocalFonts(){if(localFonts)return localFonts;localFonts=new Set();try{if(window.queryLocalFonts){const fs=await queryLocalFonts();fs.forEach(x=>localFonts.add(x.family))}}catch(e){}localFonts.list=[...localFonts].sort((a,b)=>a.localeCompare(b));localFonts.lower=new Set(localFonts.list.map(x=>x.toLowerCase()));localFonts.has=x=>localFonts.lower.has(String(x).toLowerCase());return localFonts}
+function refitTexts(){if(!ctx)return;let ch=false;for(const i of ctx.items)if(i.type==='text'&&i.font){const h=i.h;fitText(i);if(i.h!==h)ch=true}if(ch)render()}
+function usedFonts(){const set=new Set();const add=t=>{if(t&&t.font&&!FONTS[t.font])set.add(t.font)};for(const f of S.files)for(const list of itemLists(f))for(const i of list){add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set].sort((a,b)=>a.localeCompare(b))}
+const WEIGHTS=[[100,'Thin'],[200,'Extra light'],[300,'Light'],[400,'Regular'],[500,'Medium'],[600,'Semibold'],[700,'Bold'],[800,'Extra bold'],[900,'Black']];
+// font picker popup: In your boards / On this computer / Web fonts, with search
+async function fontPicker(anchor,cur,done){await loadLocalFonts();let pk=$('#fontPick');if(pk)pk.remove();pk=document.createElement('div');pk.id='fontPick';document.body.appendChild(pk);
+  const r=anchor.getBoundingClientRect();pk.style.left=Math.max(8,Math.min(innerWidth-300,r.left))+'px';const below=r.bottom+8;if(below+360<innerHeight)pk.style.top=below+'px';else pk.style.bottom=(innerHeight-r.top+8)+'px';
+  const used=usedFonts(),loc=localFonts.list||[];
+  const draw=q=>{q=(q||'').toLowerCase();const m=x=>!q||x.toLowerCase().includes(q);
+    const sec=(t,arr)=>{arr=arr.filter(m);if(!arr.length)return'';return`<h6>${t}</h6>`+arr.slice(0,400).map(f=>`<button data-fp="${esc(f)}" class="${f===cur?'on':''}" style="font-family:${esc(fontStack(f))}">${esc(f)}</button>`).join('')};
+    pk.querySelector('.fpl').innerHTML=`<button data-fp="" class="${!cur?'on':''}">Default (Sans)</button><button data-fp="serif" class="${cur==='serif'?'on':''}" style="font-family:${FONTS.serif}">Serif</button><button data-fp="mono" class="${cur==='mono'?'on':''}" style="font-family:${FONTS.mono}">Mono</button>`+sec('In your boards',used)+sec('On this computer',loc)+sec('Web fonts',WEB_FONTS.filter(f=>!localFonts.has(f)))+(q&&!used.concat(loc,WEB_FONTS).some(x=>x.toLowerCase()===q)?`<h6>Other</h6><button data-fp="${esc(q.replace(/\b\w/g,c=>c.toUpperCase()))}">Use “${esc(q)}” (web font)</button>`:'')};
+  pk.innerHTML=`<input placeholder="Search fonts" spellcheck="false"><div class="fpl"></div>`;draw('');const inp=pk.querySelector('input');inp.oninput=()=>draw(inp.value);setTimeout(()=>inp.focus(),0);
+  pk.onclick=e=>{const b=e.target.closest('[data-fp]');if(!b)return;done(b.dataset.fp||undefined);pk.remove()};
+  const off=e=>{if(!pk.contains(e.target)&&e.target!==anchor){pk.remove();removeEventListener('pointerdown',off,true)}};setTimeout(()=>addEventListener('pointerdown',off,true),0);
+  inp.onkeydown=e=>{if(e.key==='Escape')pk.remove()}}
+function setFont(its,f){snapshot();its.forEach(i=>{i.font=f;if(i.runs)i.runs.forEach(r=>delete r.font);if(i.type==='text')fitText(i)});if(f)ensureFont(f);save();render()}
+function setWeight(its,w){snapshot();its.forEach(i=>{i.weight=+w;i.bold=+w>=600;if(i.runs)i.runs.forEach(r=>{delete r.weight;delete r.bold});if(i.type==='text')fitText(i)});save();render()}
+const fontLabel=f=>!f?'Sans':f==='serif'?'Serif':f==='mono'?'Mono':f;
+function runsHTML(runs){return runs.map(r=>{let st='';if(r.weight)st+=`font-weight:${+r.weight};`;else if(r.bold)st+='font-weight:700;';else if(r.bold===false)st+='font-weight:400;';if(r.font)ensureFont(r.font);if(r.italic)st+='font-style:italic;';const dec=[r.underline&&'underline',r.strike&&'line-through'].filter(Boolean).join(' ');if(dec)st+=`text-decoration:${dec};`;if(r.ink)st+=`color:${r.ink};`;if(r.fs)st+=`font-size:${+r.fs}px;`;if(r.font)st+=`font-family:${esc(fontStack(r.font))};`;const t=esc(r.text);return r.link?`<a href="${esc(safeUrl(r.link))}" style="color:inherit;${st}">${t}</a>`:`<span style="${st}">${t}</span>`}).join('')}
 function dashAttr(it,sw){if(!it.dash)return'';return`stroke-dasharray="${Array.isArray(it.dash)?it.dash.join(' '):`${sw*3} ${sw*2}`}"`}
 function strokeAttr(it,def){const s=it.stroke===undefined?def:it.stroke;if(!s||s==='none')return'';const sw=it.sw??2;return`stroke="${s}" stroke-width="${sw}" ${dashAttr(it,sw)}`}
 const fillOf=(it,def)=>it.fill&&typeof it.fill==='object'?`url(#gr${it.id})`:(it.fill||def);
@@ -401,7 +437,7 @@ function renderProps(){
   if(hasFill){const cur=its.find(i=>i.fill)?.fill;h+=(allSec?SECTION_FILLS:FILLS).map(c=>`<span class="sw ${c===cur?'on':''}" data-fill="${c}" style="background:${c}"></span>`).join('')}
   if(hasInk){if(h)h+='<div class="sep"></div>';const cur=its.find(i=>i.type==='text')?.ink||its.find(i=>i.stroke)?.stroke;h+=INKS.map(c=>`<span class="sw ${c===cur?'on':''}" data-ink="${c}" style="background:${c}"></span>`).join('')}
   h+='<div class="sep"></div>';
-  if(its.some(i=>['sticky','rect','ellipse','diamond','text'].includes(i.type)))h+=`<button data-act="smaller" title="Smaller text">A−</button><button data-act="bigger" title="Bigger text">A+</button><button data-act="bold" title="Bold"><b>B</b></button>`;
+  if(its.some(i=>['sticky','rect','ellipse','diamond','text'].includes(i.type)))h+=`<button data-act="smaller" title="Smaller text">A−</button><button data-act="bigger" title="Bigger text">A+</button><button data-act="bold" title="Bold"><b>B</b></button><button data-fontpick title="Font" class="fontbtn" style="font-family:${esc(fontStack(its.find(i=>i.text!=null||i.type==='text')?.font||''))}">${esc(fontLabel(its.find(i=>i.text!=null||i.type==='text')?.font))} ▾</button><select data-weight title="Weight">${WEIGHTS.map(([w,n])=>`<option value="${w}" ${(weightOf(its[0])||400)===w?'selected':''}>${n}</option>`).join('')}</select>`;
   if(types.has('connector'))h+=`<button data-act="dash" title="Dashed line">┄</button>`;
   if(its.length===1&&its[0].type==='table')h+=`<button data-act="trow+" title="Add row">+ Row</button><button data-act="tcol+" title="Add column">+ Col</button><button data-act="trow-" title="Remove last row">− Row</button><button data-act="tcol-" title="Remove last column">− Col</button>`;
   if(types.has('connector'))h+=`<button data-act="route" title="Line style: straight, elbow, curved">${{elbow:'⌐ Elbow',curved:'∿ Curved'}[its.find(i=>i.type==='connector').route]||'╱ Straight'}</button><button data-act="heads" title="Arrowheads">⇄</button>`;
@@ -434,7 +470,7 @@ function doAct(a,its){
   else if(a==='back')ctx.items=[...its,...ctx.items.filter(i=>!sel.has(i.id))];
   else if(a==='forward'||a==='backward'){const L=ctx.items;const idx=its.map(i=>L.indexOf(i)).sort((x,y)=>a==='forward'?y-x:x-y);for(const i of idx){const j=a==='forward'?i+1:i-1;if(j<0||j>=L.length||sel.has(L[j].id))continue;[L[i],L[j]]=[L[j],L[i]]}}
   else if(a==='bigger'||a==='smaller')its.forEach(i=>{i.fs=Math.max(6,Math.min(400,Math.round(defFs(i)*(a==='bigger'?1.2:1/1.2))));if(i.type==='text')fitText(i)});
-  else if(a==='bold')its.forEach(i=>{i.bold=!i.bold;if(i.type==='text')fitText(i)});
+  else if(a==='bold')its.forEach(i=>{const on=(weightOf(i)||400)>=600;i.weight=on?400:700;i.bold=!on;if(i.type==='text')fitText(i)});
   else if(a==='italic')its.forEach(i=>i.italic=!i.italic);
   else if(a==='dash')its.forEach(i=>{if(i.type==='connector')i.dash=!i.dash});
   else if(a==='sdash')its.forEach(i=>{if(i.type!=='connector')i.dash=!i.dash});
@@ -584,7 +620,8 @@ function inspectorHTML(its){
     h+='</div>'}
   const texty=its.filter(i=>['text','rect','ellipse','diamond','sticky',...SHAPES].includes(i.type));
   if(texty.length){const t=texty[0];h+=`<div class="sec"><h5>Text</h5>${colorRow('Colour','ink',t.ink||'#1f1d1a')}<div class="row"><label>Size</label>${fld('','fs',defFs(t),'number','min="4"')}</div>
-    <div class="row"><label>Font</label><div class="fld"><select data-k="font">${[['','Sans'],['serif','Serif'],['mono','Mono']].map(([v,n])=>`<option value="${v}" ${(t.font||'')===v?'selected':''}>${n}</option>`).join('')}</select></div></div>
+    <div class="row"><label>Font</label><div class="fld"><button data-fontpick class="fontbtn" style="width:100%;justify-content:space-between;font-family:${esc(fontStack(t.font||''))}">${esc(fontLabel(t.font))} ▾</button></div></div>
+    <div class="row"><label>Weight</label><div class="fld"><select data-weight>${WEIGHTS.map(([w,n])=>`<option value="${w}" ${(weightOf(t)||400)===w?'selected':''}>${n}</option>`).join('')}</select></div></div>
     <div class="btnrow"><button data-act="bold" class="${t.bold?'on':''}"><b>B</b></button><button data-act="italic" class="${t.italic?'on':''}"><i>I</i></button><div class="sep"></div><button data-act="ta-left">≡⇤</button><button data-act="ta-center">≡</button><button data-act="ta-right">⇥≡</button>${t.type!=='text'?`<div class="sep"></div><button data-act="va-top" title="Top">⤒</button><button data-act="va-middle" title="Middle">↕</button><button data-act="va-bottom" title="Bottom">⤓</button>`:''}</div></div>`}
   if(its.some(i=>i.type==='image'))h+=`<div class="sec"><h5>Image</h5><div class="btnrow"><button data-act="fit">Toggle crop to fill</button></div></div>`;
   h+=`<div class="sec"><h5>Arrange</h5><div class="btnrow"><button data-act="front" title="Bring to front">Front</button><button data-act="forward" title="Bring forward">↑</button><button data-act="backward" title="Send backward">↓</button><button data-act="back" title="Send to back">Back</button></div><div class="btnrow"><button data-act="dup">Duplicate</button><button data-act="del">Delete</button></div></div>`;
@@ -636,7 +673,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
   return ctx.items.filter(i=>ids.has(i.id))}
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
-function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${it.bold?'font-weight:700;':''}${it.font==='serif'?'font-family:Georgia,serif;':it.font==='mono'?'font-family:ui-monospace,Menlo,monospace;':''}height:auto`;d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
+function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}height:auto`;d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
 function fitText(it){it.h=Math.max(measureText(it),defFs(it)*1.3)}
 
 /* ---------- text editing ---------- */
@@ -660,7 +697,7 @@ function placeEditor(){if(!editing)return;const it=editing;const z=view.z;
   let b=bbox(it);if(it.type==='diamond')b={...b,x:b.x+b.w*.15,w:b.w*.7};const p=toS(b.x,b.y);const fs=defFs(it)*z;
   const pad=it.type==='sticky'?14*z:it.type==='text'?0:10*z;
   const ta=it.align||((it.type==='sticky'||it.type==='text')?'left':'center');
-  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:it.bold?'700':'400',fontStyle:it.italic?'italic':'normal',fontFamily:it.font==='serif'?'Georgia,serif':it.font==='mono'?'ui-monospace,Menlo,monospace':'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
+  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:String(weightOf(it)||400),fontStyle:it.italic?'italic':'normal',fontFamily:it.font?fontStack(it.font):'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
   if(!['sticky','text'].includes(it.type)&&(!it.valign||it.valign==='middle')){const lines=editor.value.split('\n').length;editor.style.paddingTop=Math.max(pad,(b.h*z-lines*fs*1.3)/2)+'px'}
 }
 editor.addEventListener('input',()=>{if(!editing)return;if(editing.type==='table'&&editCell){const cell=editing.cells[editCell.r][editCell.c];cell.text=editor.value;delete cell.runs;render();save();return}editing.text=editor.value;delete editing.runs;if(editing.type==='code'){const n=editor.value.split('\n').length;editing.h=Math.max(editing.h,n*(editing.fs||14)*1.5+52)}if(editing.type==='text')fitText(editing);placeEditor();render();save()});
@@ -1216,6 +1253,7 @@ function starterFile(kind){
 
 /* ---------- boot ---------- */
 if(window.driftNative)document.body.classList.add('native');
+if(window.driftNative)loadLocalFonts().then(()=>{if(ctx)render()});
 // desktop: an update was downloaded in the background; it applies on the next start
 if(window.driftNative&&driftNative.onUpdateReady)driftNative.onUpdateReady(v=>{let bar=document.getElementById('updBar');if(!bar){bar=document.createElement('div');bar.id='updBar';document.body.appendChild(bar)}
   bar.innerHTML=`<span>Driftboard ${esc(v)} is ready.</span><button id="updNow">Restart now</button><button id="updLater">Later</button>`;

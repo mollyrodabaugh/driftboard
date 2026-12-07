@@ -56,6 +56,13 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `g`: a group id. Items sharing the same `g` select and move together. There is no group item.
 - `locked: true`: can't be selected or moved until unlocked.
 
+## Fonts (1.7)
+
+- `font`: any font family name, e.g. `"Inter"`, `"Caveat"`, `"Roboto Mono"` (or the presets `''` sans, `'serif'`, `'mono'`). Fonts installed on the computer are used directly; other families are loaded from Google Fonts when online (most Figma fonts are there), otherwise a system sans is used.
+- `weight`: 100–900 (400 regular, 700 bold). `bold:true` still works and means 700.
+- `italic:true`.
+- These also work per run: `runs:[{text, font, weight, italic, …}]`, and on table cells.
+
 ## Layers, clipping and masks (1.6)
 
 - **File level** `zorder:'list'` (design and present files): draw items exactly in list order (back to front). Without it, frames are drawn first. Jam files always draw sections first.
