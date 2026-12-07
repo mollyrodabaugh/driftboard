@@ -98,11 +98,13 @@ async function dataToAsset(v){return storeAsset(await (await fetch(v)).blob())}
 function itemLists(f){return f.slides?f.slides.map(s=>s.items):[f.items||[]]}
 function imageRefs(f,fn){for(const list of itemLists(f))for(const it of list){if(it.type==='image')fn(it,'src');else if(it.type==='link'&&it.image)fn(it,'image')}}
 // move data: images into the asset store, and resolve relative paths with lookup(path) -> Blob|null. Returns how many could not be found.
-async function internalize(f,lookup){let missing=0,changed=false;const jobs=[];imageRefs(f,(it,k)=>jobs.push([it,k]));
+async function internalize(f,lookup,onImage){let missing=0,changed=false;const jobs=[];imageRefs(f,(it,k)=>jobs.push([it,k]));
   for(const [it,k] of jobs){const v=it[k];if(!v||typeof v!=='string')continue;
     try{if(v.startsWith('data:')){it[k]=await dataToAsset(v);changed=true}
+      else if(isAsset(v)&&/^[0-9a-f]{40}\.[a-z0-9]+$/.test(v.slice(7))&&knownAssets.has(v.slice(7))){}
       else if(!/^(https?:|blob:)/i.test(v)){const b=lookup?await lookup(v):null;if(b){const nv=await storeAsset(b,v);if(nv!==v){it[k]=nv;changed=true}else knownAssets.add(nv.slice(7))}else if(!(isAsset(v)&&knownAssets.has(v.slice(7))))missing++}}
-    catch(e){console.warn('image not stored',e);missing++}}
+    catch(e){console.warn('image not stored',e);missing++}
+    if(onImage)onImage()}
   return{missing,changed}}
 function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)})}
 // make sure every asset used by a file is loaded (for exports)
@@ -936,7 +938,7 @@ function homeClick(e){
   if(t=g('open')){openFile(t.dataset.open);return}
   if(t=g('nav')){homeView.filter=t.dataset.nav;homeView.folder=null;renderHome();return}
   if(t=g('folder')){if(homeView.filter==='recent')homeView.filter='all';homeView.folder=t.dataset.folder||null;renderHome();return}
-  if(t=g('hact')){const a=t.dataset.hact;if(a==='import')$('#fileIn').click();else if(a==='importdir')$('#dirIn').click();else if(a==='libloc')$('#libLoc').click();else backupAll();return}}
+  if(t=g('hact')){const a=t.dataset.hact;if(a==='import')$('#fileIn').click();else if(a==='importdir')startFolderImport();else if(a==='libloc')$('#libLoc').click();else backupAll();return}}
 $('#home').addEventListener('click',homeClick);
 $('#home').addEventListener('change',e=>{if(e.target.matches('[data-sort]')){homeView.sort=e.target.value;renderHome()}});
 $('#home').addEventListener('contextmenu',e=>{const c=e.target.closest('[data-open]');const f=e.target.closest('.folder[data-folder]');if(c){e.preventDefault();fileCtx(c.dataset.open,{getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY})})}else if(f){e.preventDefault();folderCtx(f.dataset.folder,{getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY})})}});
@@ -1004,29 +1006,56 @@ $('#libLoc').onclick=async()=>{closeMenu();if(!window.driftNative||!driftNative.
   clearTimeout(saveT);await persist();await driftNative.chooseLibrary()};
 $('#importJson').onclick=()=>{$('#fileIn').click();$('#menu').classList.remove('show')};
 $('#fileIn').onchange=e=>{const fs=[...e.target.files];e.target.value='';if(fs.length)importFiles(fs)};
+$('#dirIn').addEventListener('cancel',()=>{if(IP.el&&!IP.el.querySelector('#ipClose')){IP.el.remove();IP.el=null}});
 $('#dirIn').onchange=e=>{const fs=[...e.target.files];e.target.value='';if(fs.some(f=>/\.(json|zip)$/i.test(f.name)))importFiles(fs,true);else toast('No Driftboard files in that folder')};
 // find or make a folder by name under parent (used to mirror a picked folder's subfolders)
 function ensureFolderPath(parts,parent){for(const n of parts){let f=S.folders.find(x=>x.name===n&&(x.parent||null)===(parent||null));if(!f){f={id:uid(),name:n,parent:parent||null};S.folders.push(f)}parent=f.id}return parent||null}
 // list: picked files. .json files are boards; .zip files are backups (board json + assets/); anything else is an image that boards may point at by relative path.
-async function importFiles(list,fromDir){let n=0,bad=0,missing=0,lastId=null;
+// Desktop: list the folder natively (fast for many GB) and read each file only when needed
+async function importNativeFolder(info){if(!info)return;const base=`app://driftboard/__import/${info.token}/`;
+  const vf=info.files.map(rel=>{const url=base+rel.split('/').map(encodeURIComponent).join('/');const name=rel.split('/').pop();
+    return{name,webkitRelativePath:info.name+'/'+rel,text:async()=>{const r=await fetch(url);if(!r.ok)throw new Error('could not read '+name);return r.text()},blob:async()=>{const r=await fetch(url);if(!r.ok)throw new Error('could not read '+name);return r.blob()}}});
+  if(!vf.some(f=>/\.(json|zip)$/i.test(f.name))){ipShow('<b>Nothing imported</b><div>No Driftboard files (.json or .zip) were found in that folder.</div>',true);return}
+  return importFiles(vf,true)}
+async function importFolderPath(root){const info=await driftNative.listImportFolder(root);if(!info){toast('Folder not found: '+root);return}return importNativeFolder(info)}
+function startFolderImport(){if(window.driftNative&&driftNative.pickImportFolder){ipShow('<b>Choose a folder…</b><div class="ipSub">Listing a big folder can take a few seconds.</div>');driftNative.pickImportFolder().then(info=>{if(!info){if(IP.el){IP.el.remove();IP.el=null}return}importNativeFolder(info)}).catch(e=>ipShow('<b>Import failed</b><div class="ipErr">'+esc(e.message)+'</div>',true));return}
+  $('#dirIn').click();setTimeout(()=>{if(!IP.el)ipShow('<b>Reading the folder…</b><div class="ipSub">A big folder can take a minute to list before the import starts.</div>')},1200)}
+/* import progress panel (bottom right) */
+const IP={el:null,start:0};
+function ipShow(html,done){let el=IP.el;if(!el){el=IP.el=document.createElement('div');el.id='impPanel';document.body.appendChild(el)}el.innerHTML=html+(done?`<div class="ipBtns"><button id="ipClose">Close</button></div>`:'');if(done)$('#ipClose').onclick=()=>{el.remove();IP.el=null}}
+const ipTime=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+' min '+(s%60)+' s'};
+function ipProgress(st){const pct=st.total?Math.round(st.i/st.total*100):0;const el=Date.now()-IP.start;const eta=st.i>0&&st.i<st.total?` · about ${ipTime(el/st.i*(st.total-st.i))} left`:'';
+  ipShow(`<b>Importing boards</b><div class="ipBar"><i style="width:${pct}%"></i></div><div>${st.i} of ${st.total} boards (${pct}%)${eta}</div><div class="ipCur">${esc(st.cur||'')}${st.imgs?` · image ${st.img} of ${st.imgs}`:''}</div><div class="ipSub">${st.n} added${st.skip?`, ${st.skip} already in library`:''}${st.bad?`, ${st.bad} failed`:''}${st.missing?`, ${st.missing} images not found`:''} · ${st.stored} images stored</div><div class="ipSub">You can keep working while this runs. Don't close Driftboard.</div>`)}
+// list: picked files. .json files are boards; .zip files are backups (board json + assets/); anything else is an image that boards may point at by relative path.
+async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;
+  ipProgress(st);
   const rel=f=>normPath(f.webkitRelativePath||f.name);const byPath=new Map(),byName=new Map();
   for(const f of list){byPath.set(rel(f),f);byName.set(f.name.toLowerCase(),f)}
-  const boards=[];// {name, dir, text(), lookup}
+  const boards=[];
   for(const f of list){const r=rel(f);const dir=r.includes('/')?r.slice(0,r.lastIndexOf('/')):'';
-    if(/\.json$/i.test(f.name))boards.push({f,dir,text:()=>f.text(),lookup:async v=>byPath.get(normPath(dir+'/'+v))||byName.get(v.split('/').pop().toLowerCase())||null,dirParts:fromDir?dir.split('/').filter(Boolean):[]});
-    else if(/\.zip$/i.test(f.name)){try{const z=await readZip(f);for(const nm of z.names.filter(x=>/\.json$/i.test(x))){const d=nm.includes('/')?nm.slice(0,nm.lastIndexOf('/')):'';
-        boards.push({f:{name:nm},text:async()=>(await z.get(nm)).text(),lookup:v=>z.get(normPath(d+'/'+v)),dirParts:[]})}}catch(e){bad++;console.warn('zip failed',f.name,e)}}}
-  if(!boards.length){toast(bad?'Could not read that file':'No Driftboard files found');return}
-  for(let i=0;i<boards.length;i++){const B=boards[i];if(boards.length>1)toast(`Importing ${i+1} of ${boards.length}…`);
+    if(/\.json$/i.test(f.name))boards.push({f,dir,text:()=>f.text(),lookup:async v=>{const x=byPath.get(normPath(dir+'/'+v))||byName.get(v.split('/').pop().toLowerCase());return x?(x.blob?await x.blob():x):null},dirParts:fromDir?dir.split('/').filter(Boolean):[]});
+    else if(/\.zip$/i.test(f.name)){try{const z=await readZip(f.blob?await f.blob():f);for(const nm of z.names.filter(x=>/\.json$/i.test(x))){const d=nm.includes('/')?nm.slice(0,nm.lastIndexOf('/')):'';
+        boards.push({f:{name:nm},text:async()=>(await z.get(nm)).text(),lookup:v=>z.get(normPath(d+'/'+v)),dirParts:[]})}}catch(e){st.bad++;badNames.push(f.name);console.warn('zip failed',f.name,e)}}}
+  st.total=boards.length;
+  if(!boards.length){ipShow(`<b>Nothing imported</b><div>${st.bad?'That file could not be read.':'No Driftboard files (.json or .zip) were found there.'}</div>`,true);return}
+  for(let i=0;i<boards.length;i++){const B=boards[i];st.i=i;st.cur=B.f.name.split('/').pop().replace(/\.driftboard\.json$|\.json$/i,'');st.img=0;st.imgs=0;ipProgress(st);
     try{const d=JSON.parse(await B.text());let arr=d.files||(d.boards?d.boards.map(b=>({...b,kind:'jam'})):d.board?[{...d.board,kind:'jam'}]:null);if(!arr||!arr.length)throw new Error('not a Driftboard file');
       for(const fo of (d.folders||[]))if(!folderById(fo.id))S.folders.push({...fo});
-      // a picked folder's subfolders become Driftboard folders, for files that don't name a folder themselves
       const dirFolder=B.dirParts.length?ensureFolderPath(B.dirParts,homeView.folder):null;
-      for(const b of arr){if(!b.kind)b.kind='jam';normalizeFile(b);missing+=(await internalize(b,B.lookup)).missing;if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder&&dirFolder)b.folder=dirFolder;
-        if(S.files.find(x=>x.id===b.id)){b.id=uid();b.name+=' (imported)'}S.files.push(b);lastId=b.id;n++}
-      await persist()}catch(err){bad++;console.warn('import failed',B.f.name,err)}}
-  if(n===1&&!bad)openFile(lastId);else goHome();
-  let msg=bad?`Imported ${n} file${n===1?'':'s'}, ${bad} could not be read`:n>1?`Imported ${n} files`:'Imported';if(missing)msg+=` (${missing} image${missing===1?'':'s'} not found)`;toast(msg)}
+      for(const b of arr){
+        // the same board imported before (same id) is skipped, so a stopped import can simply be run again
+        if(b.id&&S.files.find(x=>x.id===b.id)){st.skip++;continue}
+        if(!b.kind)b.kind='jam';normalizeFile(b);st.cur=b.name||st.cur;
+        let cnt=0;imageRefs(b,()=>cnt++);st.imgs=cnt;st.img=0;let lastDraw=0;
+        const r=await internalize(b,B.lookup,()=>{st.img++;st.stored++;const t=Date.now();if(t-lastDraw>250){lastDraw=t;ipProgress(st)}});
+        st.missing+=r.missing;st.stored-=r.missing;
+        if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder&&dirFolder)b.folder=dirFolder;
+        if(!b.id)b.id=uid();S.files.push(b);lastId=b.id;st.n++}
+      await persist();if(S.active==='home')renderHome()}catch(err){st.bad++;badNames.push(B.f.name.split('/').pop());console.warn('import failed',B.f.name,err)}}
+  st.i=boards.length;
+  const took=ipTime(Date.now()-IP.start);
+  ipShow(`<b>${st.bad?'Import finished with problems':'Import finished'}</b><div class="ipBar"><i style="width:100%"></i></div><div>${st.n} board${st.n===1?'':'s'} added${st.skip?`, ${st.skip} already in your library (skipped)`:''} in ${took}.</div><div class="ipSub">${st.stored} images stored${st.missing?`, ${st.missing} images not found (shown as grey boxes)`:''}.</div>${st.bad?`<div class="ipErr">${st.bad} could not be read:<br>${badNames.slice(0,12).map(esc).join('<br>')}${badNames.length>12?'<br>…':''}</div>`:''}`,true);
+  if(st.n===1&&!st.bad&&!st.skip&&boards.length===1)openFile(lastId);else goHome()}
 function exportCss(){return[...document.styleSheets].flatMap(s=>{try{return[...s.cssRules]}catch(e){return[]}}).filter(x=>x.selectorText&&x.selectorText.startsWith('.txt')).map(x=>x.cssText).join('')+'.txt{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}'}
 function svgDoc(list,r,bg,scale){const defs=$('#stage defs').outerHTML;return`<svg xmlns="${NS}" width="${r.w*scale}" height="${r.h*scale}" viewBox="${r.x} ${r.y} ${r.w} ${r.h}"><style>${exportCss()}</style>${defs}${bg?`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${bg}"/>`:''}${sceneSVG(list)}</svg>`}
 async function exportPngOf(list,r,bg,name){const scale=Math.min(2,4000/Math.max(r.w,r.h));await ensureAssets(file);const svg=await inlineAssets(svgDoc(list,r,bg,scale));

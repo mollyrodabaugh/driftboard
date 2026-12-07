@@ -156,6 +156,23 @@ async function checkForUpdate(manual) {
     else console.warn('update check failed', e.message);
   }
 }
+// Native folder import: list a folder (no file contents pass through IPC; the page fetches each file via app://driftboard/__import/...)
+const importRoots = new Map();
+function listImport(root) {
+  root = path.resolve(root);
+  const token = crypto.randomBytes(8).toString('hex'); importRoots.set(token, root);
+  const files = [];
+  const walk = (dir, rel) => { let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of ents) { const r = rel ? rel + '/' + e.name : e.name; if (e.isDirectory()) walk(path.join(dir, e.name), r); else if (e.isFile()) files.push(r); } };
+  walk(root, '');
+  return { token, name: path.basename(root), root, files };
+}
+ipcMain.handle('import-pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a folder of Driftboard files to import', defaultPath: fs.existsSync('E:\\Driftboard') ? 'E:\\Driftboard' : app.getPath('documents'), properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return listImport(r.filePaths[0]);
+});
+ipcMain.handle('import-list', (_e, root) => fs.existsSync(root) ? listImport(root) : null);
 ipcMain.handle('restart-app', () => { app.relaunch(); app.quit(); });
 ipcMain.handle('app-version', () => ({ shell: app.getVersion(), web: webVersion, pending: pendingUpdate }));
 
@@ -166,6 +183,15 @@ app.whenReady().then(() => {
     const u = new URL(req.url);
     let p = decodeURIComponent(u.pathname);
     if (p === '/' || p === '') p = '/index.html';
+    // files from a folder the user picked for import: app://driftboard/__import/<token>/<relative path>
+    const im = p.match(/^\/__import\/([0-9a-f]{16})\/(.+)$/);
+    if (im) {
+      const root = importRoots.get(im[1]);
+      if (!root) return new Response('Not found', { status: 404 });
+      const f = path.normalize(path.join(root, im[2]));
+      if (!f.startsWith(root + path.sep)) return new Response('Not found', { status: 404 });
+      return net.fetch(pathToFileURL(f).href);
+    }
     let file = path.normalize(path.join(webRoot, p));
     if (!file.startsWith(webRoot)) return new Response('Not found', { status: 404 });
     if (webRoot !== ROOT && !fs.existsSync(file)) file = path.normalize(path.join(ROOT, p));
