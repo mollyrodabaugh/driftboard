@@ -56,6 +56,22 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `g`: a group id. Items sharing the same `g` select and move together. There is no group item.
 - `locked: true`: can't be selected or moved until unlocked.
 
+## Layers, clipping and masks (1.6)
+
+- **File level** `zorder:'list'` (design and present files): draw items exactly in list order (back to front). Without it, frames are drawn first. Jam files always draw sections first.
+- **Frames** `clip:true`: items linked to the frame with `parent` are clipped to the frame's outline (`r` or `radii`). Nested clipping frames intersect.
+- **Any item** `parent:<frameId>`: explicit parent. It overrides containment, so the item moves with the frame even when it sticks out. Dragging an item completely outside its parent unlinks it.
+- **Masks**: the mask item has `mask:true` and is not drawn itself. Items with `maskBy:<maskId>` are shown only where the mask is. `maskType`: `'alpha'` (default; image alpha / shape geometry), `'vector'` (same as alpha) or `'luminance'`. A mask item can carry `maskBy` too, and the two masks intersect. Mask items can be rect, ellipse, diamond, frame, any shape, or image (PNG/SVG alpha).
+- `blend`: CSS mix-blend-mode name (multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color, luminosity, plus-lighter).
+- `radii:[tl,tr,br,bl]` on rect, frame and image (overrides `r`).
+- `strokeAlign:'inside'|'outside'|'center'` on rect, ellipse, frame and image borders.
+- **Images**: `shape:'ellipse'`, `crop:{x,y,w,h}` (0–1 fractions of the source; that region fills the box and `fit` is ignored), `fit:'cover'|'contain'` (default stretch), and `stroke`/`sw`/`strokeAlign` for a border along the same outline. The original image bytes are always used.
+- A frame with an image fill: the frame, then an image item `<frameId>_fill` with `parent:<frameId>`.
+
+## Re-importing
+
+When an imported board has the same `id` as one already in the library, it **replaces** it in the same folder, provided the board hasn't been edited in Driftboard since it was imported (the app stores `importHash`). An edited board is kept and the new version is added as "<name> (re-imported)". Images that nothing uses any more are removed after the import. Import a folder creates folders from the subfolder names only for boards that don't name a valid `folder`, and removes any folder it made that ends up empty.
+
 ## Images and size
 
 Images are never downscaled. An image item's `src` (and a link's `image`) can be:

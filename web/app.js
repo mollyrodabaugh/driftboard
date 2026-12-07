@@ -106,6 +106,10 @@ async function internalize(f,lookup,onImage){let missing=0,changed=false;const j
     catch(e){console.warn('image not stored',e);missing++}
     if(onImage)onImage()}
   return{missing,changed}}
+// remove folders (from the given set, or all if none given) that hold no files at any depth
+function pruneEmptyFolders(only){const used=new Set();for(const f of S.files){let id=f.folder,n=0;while(id&&n++<50){used.add(id);const fo=folderById(id);id=fo&&fo.parent}}
+  const before=S.folders.length;S.folders=S.folders.filter(fo=>used.has(fo.id)||(only&&!only.has(fo.id)));if(homeView.folder&&!folderById(homeView.folder))homeView.folder=null;return before-S.folders.length}
+function contentHash(f){const t=JSON.stringify([f.items||null,f.slides||null]);let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(36)+':'+t.length}
 function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)})}
 // make sure every asset used by a file is loaded (for exports)
 async function ensureAssets(f){const ns=new Set();imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))});await Promise.all([...ns].map(loadAsset))}
@@ -159,7 +163,7 @@ function save(){if(!file||S.active==='home')return;dirtyIds.add(file.id);if(!act
 // Storage: one small 'meta' record (folders, tabs, file list) plus one record per file's content, so big boards save quickly.
 const savedIds=new Set(),dirtyIds=new Set();const META_KEYS=['id','kind','name','folder','updated'];
 function persist(){S.mode=mode;
-  const meta={v:3,folders:S.folders,open:S.open,active:S.active,grid:S.grid,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);return m})};
+  const meta={v:3,pruned151:S.pruned151,folders:S.folders,open:S.open,active:S.active,grid:S.grid,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);return m})};
   const puts=[['meta',meta]];const ids=new Set();
   for(const f of S.files){ids.add(f.id);if(!savedIds.has(f.id)||dirtyIds.has(f.id)){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];puts.push(['file:'+f.id,c])}}
   const dels=[...savedIds].filter(id=>!ids.has(id)).map(id=>'file:'+id);
@@ -167,7 +171,7 @@ function persist(){S.mode=mode;
   return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));dels.forEach(k=>savedIds.delete(k.slice(5)))}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
 async function loadState(){const meta=await DB.get('meta');
   if(meta&&meta.files){const files=[];for(const m of meta.files){const c=await DB.get('file:'+m.id);if(!c)continue;files.push({...c,...m});savedIds.add(m.id)}
-    return{v:3,folders:meta.folders||[],open:meta.open||[],active:meta.active,grid:meta.grid,last:meta.last||{},mode:meta.mode,files}}
+    return{v:3,pruned151:meta.pruned151,folders:meta.folders||[],open:meta.open||[],active:meta.active,grid:meta.grid,last:meta.last||{},mode:meta.mode,files}}
   const st=await DB.get('state');
   if(st&&st.files&&st.files.length){st._legacy=true;return st}
   if(st&&st.boards&&st.boards.length)return{v:2,files:st.boards.map(b=>({...b,kind:'jam'})),last:{jam:st.current},mode:'jam',_legacy:true};
@@ -204,9 +208,37 @@ function connEnds(c){const a=center(c.from),b=center(c.to);return[anchor(c.from,
 function smoothPath(p){if(p.length<4)return'';let d=`M${p[0]},${p[1]}`;if(p.length===4)return d+`L${p[2]},${p[3]}`;for(let i=2;i<p.length-2;i+=2){const mx=(p[i]+p[i+2])/2,my=(p[i+1]+p[i+3])/2;d+=`Q${p[i]},${p[i+1]} ${mx},${my}`}return d+`L${p[p.length-2]},${p[p.length-1]}`}
 function framesContaining(it){const b=bbox(it);return ctx.items.filter(f=>f.type==='frame'&&f.id!==it.id&&inside(b,bbox(f)))}
 function childrenOf(fr,seen){if(fr.layout&&fr.kids){seen=seen||new Set([fr.id]);const out=[];for(const id of fr.kids){const k=byId(id);if(!k||seen.has(id))continue;seen.add(id);out.push(k);if(k.type==='frame')for(const c of childrenOf(k,seen))out.push(c)}return out}
-  const fb=bbox(fr);return ctx.items.filter(i=>i.id!==fr.id&&i.type!=='connector'&&inside(bbox(i),fb))}
+  const fb=bbox(fr);return ctx.items.filter(i=>i.id!==fr.id&&i.type!=='connector'&&(inside(bbox(i),fb)||(i.parent&&hasAncestor(i,fr.id))))}
 // direct children: inside fr and not inside a smaller frame that is itself inside fr
 function directKids(fr){const all=childrenOf(fr);const frames=all.filter(i=>i.type==='frame');return all.filter(i=>!frames.some(f=>f.id!==i.id&&inside(bbox(i),bbox(f))&&bbox(f).w*bbox(f).h<bbox(fr).w*bbox(fr).h))}
+
+/* ---------- corners, stroke alignment, clipping frames and masks ---------- */
+function radiiOf(it,def){if(Array.isArray(it.radii)&&it.radii.length===4)return it.radii.map(v=>Math.max(0,+v||0));const r=it.r??def??0;return r?[r,r,r,r]:null}
+function rrPath(x,y,w,h,rd){if(!rd||!rd.some(v=>v>0))return`M${x},${y}H${x+w}V${y+h}H${x}Z`;const m=Math.min(w,h)/2;const [a,b,c,d]=rd.map(v=>Math.min(Math.max(0,v),m));
+  return`M${x+a},${y}H${x+w-b}${b?`A${b},${b} 0 0 1 ${x+w},${y+b}`:''}V${y+h-c}${c?`A${c},${c} 0 0 1 ${x+w-c},${y+h}`:''}H${x+d}${d?`A${d},${d} 0 0 1 ${x},${y+h-d}`:''}V${y+a}${a?`A${a},${a} 0 0 1 ${x+a},${y}`:''}Z`}
+// outline of an item's box shape (rect with radii, or ellipse), optionally grown by g (negative = shrink)
+function boxShapePath(it,ellipse,rd,g=0){const x=it.x-g,y=it.y-g,w=Math.max(0,it.w+2*g),h=Math.max(0,it.h+2*g);
+  if(ellipse){const rx=w/2,ry=h/2,cx=x+rx,cy=y+ry;return`M${cx-rx},${cy}A${rx},${ry} 0 1 0 ${cx+rx},${cy}A${rx},${ry} 0 1 0 ${cx-rx},${cy}Z`}
+  return rrPath(x,y,w,h,rd&&rd.map(v=>v?Math.max(0,v+g):0))}
+// fill + stroke for a box shape, honouring strokeAlign inside/outside
+function boxShapeSVG(it,ellipse,rd,fill,strokeDef){const st=strokeAttr(it,strokeDef);const sw=+it.sw||(it.stroke&&it.stroke!=='none'?1:0);
+  if(!it.strokeAlign||it.strokeAlign==='center'||!sw||!it.stroke||it.stroke==='none')return`<path d="${boxShapePath(it,ellipse,rd)}" fill="${fill}" ${st}/>`;
+  const g=it.strokeAlign==='inside'?-sw/2:sw/2;return`<path d="${boxShapePath(it,ellipse,rd)}" fill="${fill}" stroke="none"/><path d="${boxShapePath(it,ellipse,rd,g)}" fill="none" ${st}/>`}
+let zFile=null;
+function ancestorsClip(it){const out=[];let p=it.parent,n=0;while(p&&n++<40){const f=byId(p);if(!f)break;if(f.type==='frame'&&f.clip)out.push(f.id);p=f.parent}return out}
+function clipMaskDefs(list){let d='';for(const f of list){if(f.type==='frame'&&f.clip)d+=`<clipPath id="fc${f.id}" clipPathUnits="userSpaceOnUse"><path d="${boxShapePath(f,false,radiiOf(f))}"/></clipPath>`;
+    if(f.mask){let body;const geo=['rect','ellipse','diamond','frame',...SHAPES].includes(f.type);
+      if(geo&&f.maskType!=='luminance'){const c={...f,fill:'#000',stroke:'none',text:'',runs:null,op:1,mask:false,maskBy:null,shadow:null,blur:0};body=itemSVG(c)}
+      else body=itemSVG({...f,mask:false,maskBy:null});
+      if(f.maskBy&&f.maskBy!==f.id){const m2=byId(f.maskBy);if(m2&&m2.mask)body=`<g mask="url(#mk${m2.id})">${body}</g>`}
+      d+=`<mask id="mk${f.id}" maskUnits="userSpaceOnUse" x="-1e7" y="-1e7" width="2e7" height="2e7" style="mask-type:${f.maskType==='luminance'?'luminance':'alpha'}">${body.replace(/ data-id="[^"]*"/g,'')}</mask>`}}
+  return d?`<defs>${d}</defs>`:''}
+// draw a list: defs for clips/masks, then each item wrapped in its masks and clipping frames
+function renderItems(list){return clipMaskDefs(list)+order(list).map(it=>{if(it.mask)return'';let h=itemSVG(it);if(!h)return'';
+  if(it.maskBy){const m=byId(it.maskBy);if(m&&m.mask)h=`<g mask="url(#mk${m.id})">${h}</g>`}
+  if(it.parent)for(const fid of ancestorsClip(it))h=`<g clip-path="url(#fc${fid})">${h}</g>`;
+  return h}).join('')}
+function hasAncestor(it,fid){let p=it.parent,n=0;while(p&&n++<40){if(p===fid)return true;const f=byId(p);if(!f)return false;p=f.parent}return false}
 /* ---------- auto layout ---------- */
 function applyLayouts(){if(!ctx||mode==='jam')return;const frames=ctx.items.filter(f=>f.type==='frame'&&f.layout).sort((a,b)=>a.w*a.h-b.w*b.h);
   for(const f of frames){const L=f.layout;f.kids=(f.kids||[]).filter(id=>byId(id)&&id!==f.id);const ks=f.kids.map(byId);const hz=L.dir==='h';const pad=+L.pad||0,gap=+L.gap||0;
@@ -242,8 +274,9 @@ function fxDefs(it){let d='';const f=it.fill;
     p+=`<feMerge result="all">${m}<feMergeNode in="SourceGraphic"/></feMerge>`;if(it.blur)p+=`<feGaussianBlur in="all" stdDeviation="${(+it.blur)/2}"/>`;
     d+=`<filter id="fx${it.id}" x="-50%" y="-50%" width="200%" height="200%">${p}</filter>`}
   return d}
-function itemSVG(it){const inner=itemSVG0(it);const defs=fxDefs(it);const hasFx=defs.includes('<filter');if(!defs&&!it.rot)return inner;
-  const b=bbox(it);return`<g${it.rot?` transform="rotate(${+it.rot} ${b.x+b.w/2} ${b.y+b.h/2})"`:''}${hasFx?` filter="url(#fx${it.id})"`:''}>${defs?`<defs>${defs}</defs>`:''}${inner}</g>`}
+const BLENDS=new Set(['multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity','plus-lighter']);
+function itemSVG(it){const inner=itemSVG0(it);const defs=fxDefs(it);const hasFx=defs.includes('<filter');const bl=it.blend&&BLENDS.has(it.blend)?it.blend:'';if(!defs&&!it.rot&&!bl)return inner;
+  const b=bbox(it);return`<g${it.rot?` transform="rotate(${+it.rot} ${b.x+b.w/2} ${b.y+b.h/2})"`:''}${hasFx?` filter="url(#fx${it.id})"`:''}${bl?` style="mix-blend-mode:${bl}"`:''}>${defs?`<defs>${defs}</defs>`:''}${inner}</g>`}
 const SHAPES=['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron'];
 function shapePath(it){const {x,y,w,h}=it;const P=pts=>'M'+pts.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join('L')+'Z';
   switch(it.type){
@@ -269,12 +302,12 @@ function itemSVG0(it){
   const jamStroke=mode==='jam'?'#1f1d1a':'none';
   const hasText=it.text&&!hidden;
   switch(it.type){
-    case'frame':{let inner='';if(it.instanceOf&&instDepth<4){const m=byId(it.instanceOf);if(m){instDepth++;try{inner=`<clipPath id="ic${it.id}"><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r||0}"/></clipPath><g clip-path="url(#ic${it.id})" style="pointer-events:none"><g transform="translate(${it.x-m.x},${it.y-m.y})">${order(childrenOf(m)).map(itemSVG).join('').replace(/ data-id="[^"]*"/g,'')}</g></g>`}finally{instDepth--}}}
+    case'frame':{let inner='';if(it.instanceOf&&instDepth<4){const m=byId(it.instanceOf);if(m){instDepth++;try{inner=`<clipPath id="ic${it.id}"><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r||0}"/></clipPath><g clip-path="url(#ic${it.id})" style="pointer-events:none"><g transform="translate(${it.x-m.x},${it.y-m.y})">${renderItems(childrenOf(m)).replace(/ data-id="[^"]*"/g,'')}</g></g>`}finally{instDepth--}}}
       if(mode==='jam'){const ink=SECTION_INK[it.fill]||'#5b574f';return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="16" fill="${it.fill||'#EFEDE8'}" stroke="${ink}" stroke-opacity=".25" stroke-width="${1.5/(view.z||1)}"/></g>`}
-      return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r||0}" fill="${fillOf(it,'#fff')}" ${strokeAttr(it,'none')}/>${inner}</g>`}
+      return`<g ${id}${op}>${boxShapeSVG(it,false,radiiOf(it),fillOf(it,'#fff'),'none')}${inner}</g>`}
     case'sticky':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="4" fill="${fillOf(it,'#FFE58A')}" filter="url(#sh)"/>${hasText?textBlock(it,'sticky',defFs(it)):''}</g>`;
-    case'rect':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??(mode==='jam'?10:0)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>${hasText?textBlock(it,'',defFs(it)):''}</g>`;
-    case'ellipse':return`<g ${id}${op}><ellipse cx="${it.x+it.w/2}" cy="${it.y+it.h/2}" rx="${it.w/2}" ry="${it.h/2}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>${hasText?textBlock(it,'',defFs(it)):''}</g>`;
+    case'rect':return`<g ${id}${op}>${(it.radii||it.strokeAlign)?boxShapeSVG(it,false,radiiOf(it,mode==='jam'?10:0),fillOf(it,'none'),jamStroke):`<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??(mode==='jam'?10:0)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>`}${hasText?textBlock(it,'',defFs(it)):''}</g>`;
+    case'ellipse':if(it.strokeAlign&&it.strokeAlign!=='center')return`<g ${id}${op}>${boxShapeSVG(it,true,null,fillOf(it,'none'),jamStroke)}${hasText?textBlock(it,'',defFs(it)):''}</g>`;return`<g ${id}${op}><ellipse cx="${it.x+it.w/2}" cy="${it.y+it.h/2}" rx="${it.w/2}" ry="${it.h/2}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>${hasText?textBlock(it,'',defFs(it)):''}</g>`;
     case'diamond':{const cx=it.x+it.w/2,cy=it.y+it.h/2;return`<g ${id}${op}><path d="M${cx},${it.y}L${it.x+it.w},${cy}L${cx},${it.y+it.h}L${it.x},${cy}Z" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)} stroke-linejoin="round"/>${hasText?textBlock(it,'',defFs(it),{x:it.x+it.w*.15,y:it.y,w:it.w*.7,h:it.h}):''}</g>`}
     case'triangle':case'star':case'polygon':case'hexagon':case'parallelogram':case'arrowRight':case'arrowLeft':case'chevron':{const ins=it.type==='triangle'?{x:it.x+it.w*.2,y:it.y+it.h*.35,w:it.w*.6,h:it.h*.6}:it.type==='star'?{x:it.x+it.w*.25,y:it.y+it.h*.28,w:it.w*.5,h:it.h*.5}:{x:it.x+it.w*.12,y:it.y,w:it.w*.76,h:it.h};
       return`<g ${id}${op}><path d="${shapePath(it)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)} stroke-linejoin="round"/>${hasText?textBlock(it,'',defFs(it),ins):''}</g>`}
@@ -286,7 +319,13 @@ function itemSVG0(it){
     case'emoji':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="transparent"/><text x="${it.x+it.w/2}" y="${it.y+it.h*.84}" font-size="${it.h*.86}" text-anchor="middle" style="font-family:'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif">${esc(it.emoji||'⭐')}</text></g>`;
     case'code':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="10" fill="${fillOf(it,'#1f2230')}"/><text x="${it.x+14}" y="${it.y+22}" font-size="12" fill="#8b90a8" font-family="ui-monospace,Menlo,Consolas,monospace">${esc(it.lang||'code')}</text>${hidden?'':`<foreignObject x="${it.x+14}" y="${it.y+34}" width="${Math.max(1,it.w-28)}" height="${Math.max(1,it.h-44)}"><div xmlns="http://www.w3.org/1999/xhtml" style="font:${it.fs||14}px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#e6e8f2;white-space:pre;overflow:hidden;pointer-events:none">${esc(it.text)}</div></foreignObject>`}</g>`;
     case'text':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" fill="transparent"/>${hidden?'':textBlock(it,'plain',defFs(it))}</g>`;
-    case'image':return`<g ${id}${op}>${it.r?`<clipPath id="c${it.id}"><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r}"/></clipPath>`:''}${(()=>{const h=srcOf(it.src,lodZ?Math.max(it.w,it.h)*lodZ*(devicePixelRatio||1):0);return h?`<image href="${esc(h)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="${it.fit==='cover'?'xMidYMid slice':'none'}" ${it.r?`clip-path="url(#c${it.id})"`:''}/>`:`<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r||0}" fill="#e9e5dc"/>`})()}</g>`;
+    case'image':{const ell=it.shape==='ellipse',rd=ell?null:radiiOf(it);const needClip=ell||rd||it.crop;const cp=needClip?boxShapePath(it,ell,rd):'';
+      const h=srcOf(it.src,lodZ?Math.max(it.w,it.h)*lodZ*(devicePixelRatio||1)/(it.crop?Math.max(.01,Math.min(it.crop.w||1,it.crop.h||1)):1):0);
+      let img;if(!h)img=`<path d="${cp||`M${it.x},${it.y}h${it.w}v${it.h}h${-it.w}Z`}" fill="#e9e5dc"/>`;
+      else if(it.crop){const c=it.crop,cw=Math.max(1e-4,+c.w||1),ch=Math.max(1e-4,+c.h||1),W=it.w/cw,H=it.h/ch;img=`<image href="${esc(h)}" x="${it.x-(+c.x||0)*W}" y="${it.y-(+c.y||0)*H}" width="${W}" height="${H}" preserveAspectRatio="none"/>`}
+      else img=`<image href="${esc(h)}" x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" preserveAspectRatio="${it.fit==='cover'?'xMidYMid slice':it.fit==='contain'?'xMidYMid meet':'none'}"/>`;
+      const border=it.stroke&&it.stroke!=='none'&&(+it.sw||1)?(()=>{const sw=+it.sw||1;const g=it.strokeAlign==='inside'?-sw/2:it.strokeAlign==='outside'?sw/2:0;return`<path d="${boxShapePath(it,ell,rd,g)}" fill="none" ${strokeAttr(it,'none')}/>`})():'';
+      return`<g ${id}${op}>${needClip?`<clipPath id="c${it.id}" clipPathUnits="userSpaceOnUse"><path d="${cp}"/></clipPath><g clip-path="url(#c${it.id})">${img}</g>`:img}${border}</g>`}
     case'link':{const u=safeUrl(it.url);let host='';try{host=new URL(u).hostname.replace(/^www\./,'')}catch(e){host=it.url||''}const ch=(host[0]||'?').toUpperCase();const hue=[...host].reduce((a,c)=>a+c.charCodeAt(0),0)%360;
       return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="12" fill="#fff" stroke="#1f1d1a" stroke-opacity=".12" filter="url(#sh)"/>${it.image?`<clipPath id="lc${it.id}"><rect x="${it.x+10}" y="${it.y+10}" width="${it.h-20}" height="${it.h-20}" rx="8"/></clipPath><image href="${esc(srcOf(it.image,lodZ?it.h*lodZ*(devicePixelRatio||1):0))}" x="${it.x+10}" y="${it.y+10}" width="${it.h-20}" height="${it.h-20}" preserveAspectRatio="xMidYMid slice" clip-path="url(#lc${it.id})"/>`:`<rect x="${it.x+14}" y="${it.y+(it.h-44)/2}" width="44" height="44" rx="10" fill="hsl(${hue},55%,88%)"/><text x="${it.x+36}" y="${it.y+it.h/2+8}" text-anchor="middle" font-size="22" font-weight="700" fill="hsl(${hue},45%,32%)" font-family="-apple-system,Segoe UI,Roboto,sans-serif">${esc(ch)}</text>`}<foreignObject x="${it.x+(it.image?it.h:70)}" y="${it.y+10}" width="${Math.max(10,it.w-(it.image?it.h+14:84))}" height="${it.h-20}"><div xmlns="http://www.w3.org/1999/xhtml" style="height:100%;display:flex;flex-direction:column;justify-content:center;font-family:-apple-system,Segoe UI,Roboto,sans-serif;pointer-events:none;overflow:hidden"><div style="font-weight:600;font-size:15px;color:#1f1d1a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(it.title||host)}</div><div style="font-size:12.5px;color:#77736b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">↗ ${esc(host)}</div></div></foreignObject></g>`}
     case'pen':{const d=smoothPath(it.pts);
@@ -303,9 +342,10 @@ function sectionLabel(it,z){const fs=Math.min(48,Math.max(12,15/z));const nm=it.
   return`<g data-id="${it.id}" style="cursor:move"><rect data-flabel="${it.id}" x="${it.x}" y="${it.y-lh-6/z}" width="${lw}" height="${lh}" rx="${lh/2}" fill="${it.fill||'#EFEDE8'}" stroke="${ink}" stroke-opacity=".35" stroke-width="${1.2/z}"/><text data-flabel="${it.id}" x="${it.x+fs*.8}" y="${it.y-6/z-lh/2+fs*.36}" font-size="${fs}" font-weight="600" fill="${ink}" font-family="-apple-system,Segoe UI,Roboto,sans-serif">${esc(nm.length>max?nm.slice(0,Math.max(1,max-1))+'…':nm)}</text></g>`}
 const labelsSVG=(list,z)=>mode==='jam'?list.filter(i=>i.type==='frame').map(i=>sectionLabel(i,z)).join(''):'';
 function order(list){
+  const zf=zFile||file;if(mode!=='jam'&&zf&&zf.zorder==='list')return list.slice();
   if(mode==='jam')return[...list.filter(i=>i.type==='frame'),...list.filter(i=>i.type!=='connector'&&i.type!=='frame'),...list.filter(i=>i.type==='connector')];
   return[...list.filter(i=>i.type==='frame'),...list.filter(i=>i.type!=='frame')]}
-function sceneSVG(list){return withItems(list,()=>order(list).map(itemSVG).join('')+labelsSVG(list,1))}
+function sceneSVG(list){return withItems(list,()=>renderItems(list)+labelsSVG(list,1))}
 let rq=0;
 function render(){if(rq)return;rq=requestAnimationFrame(()=>{rq=0;draw()})}
 function draw(){
@@ -316,7 +356,7 @@ function draw(){
   grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;$('#gridBtn').classList.toggle('on',S.grid!==false)
   let pre='';
   if(mode==='present')pre=`<rect x="0" y="0" width="${SLIDE.w}" height="${SLIDE.h}" fill="${ctx.bg||'#fff'}" filter="url(#sh2)"/><clipPath id="slideClip"><rect width="${SLIDE.w}" height="${SLIDE.h}"/></clipPath>`;
-  lodZ=view.z;try{world.innerHTML=pre+order(ctx.items).map(itemSVG).join('')+labelsSVG(ctx.items,view.z)}finally{lodZ=0}
+  lodZ=view.z;try{world.innerHTML=pre+renderItems(ctx.items)+labelsSVG(ctx.items,view.z)}finally{lodZ=0}
   drawOverlay();
   $('#zoomPct').textContent=Math.round(view.z*100)+'%';
   renderProps();renderSides();
@@ -588,6 +628,7 @@ $('#right').addEventListener('focusout',()=>setTimeout(()=>{lastRightKey='';rend
 function delSel(){if(!sel.size)return;const lockedN=[...sel].filter(id=>byId(id)?.locked).length;if(lockedN)toast(lockedN+' locked item'+(lockedN>1?'s':'')+' kept. Unlock to delete.');const ids=new Set([...sel].filter(id=>!byId(id)?.locked));ctx.items=ctx.items.filter(i=>!ids.has(i.id)&&!(i.type==='connector'&&((i.from.id&&ids.has(i.from.id))||(i.to.id&&ids.has(i.to.id)))));sel.clear()}
 function copyItems(its,dx,dy){const map={};const out=[];const gmap={};const regroup=n=>{if(n.g){n.g=gmap[n.g]||(gmap[n.g]=uid())}delete n.locked;return n};
   for(const i of its)if(i.type!=='connector'){const n=regroup(clone(i));n.id=uid();map[i.id]=n.id;n.x+=dx;n.y+=dy;out.push(n)}
+  for(const n of out){for(const k of['parent','maskBy'])if(n[k]){if(map[n[k]])n[k]=map[n[k]];else delete n[k]}}
   for(const i of its)if(i.type==='connector'){const n=clone(i);n.id=uid();for(const k of['from','to']){if(n[k].id){if(map[n[k].id])n[k].id=map[n[k].id];else{const c=center(i[k]);n[k]={x:c.x+dx,y:c.y+dy}}}else{n[k].x+=dx;n[k].y+=dy}}out.push(n)}
   return out}
 function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id));for(const i of its)if(i.type==='frame')for(const c of childrenOf(i))if(!ids.has(c.id)){ids.add(c.id);out.push(c)}
@@ -742,7 +783,7 @@ function endPtr(e){
   if(!act)return;const a=act;act=null;stage.classList.remove('panning');guides=[];
   switch(a.kind){
     case'pan':if(a.tap&&a.clearSel){sel.clear()}save();break;
-    case'move':if(a.moved){relayoutMembership([...sel].map(byId).filter(Boolean));save()}else if(!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&sel.size>1){const it=hitItem(e);if(it)sel=new Set([it.id])}break;
+    case'move':if(a.moved){const mv=[...sel].map(byId).filter(Boolean);for(const it of mv){if(it.parent){const p=byId(it.parent);if(p&&!sel.has(p.id)){const b=bbox(it),f=bbox(p);if(b.x>f.x+f.w||b.x+b.w<f.x||b.y>f.y+f.h||b.y+b.h<f.y)delete it.parent}}}relayoutMembership(mv);save()}else if(!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&sel.size>1){const it=hitItem(e);if(it)sel=new Set([it.id])}break;
     case'resize':case'connEnd':save();break;
     case'marq':marq=null;break;
     case'washi':
@@ -861,7 +902,14 @@ async function addImageFile(file_,at){let src,w,h;
 /* ---------- open files, tabs & home ---------- */
 const KIND_NAME={jam:'Jam',design:'Design',present:'Deck'};
 const FOLDER_SVG='<svg class="fi" viewBox="0 0 24 24"><path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/></svg>';
-let homeView={folder:null,filter:'all',sort:'updated'};
+let homeView={folder:null,filter:'all',sort:'updated'};const homeSel=new Set();let homeShown=[],homeAnchor=null;
+function selFiles(){return[...homeSel].map(id=>S.files.find(f=>f.id===id)).filter(Boolean)}
+function deleteFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filter(Boolean);if(!fs.length)return;
+  if(!confirm(fs.length===1?`Delete “${fs[0].name}”? This can't be undone.`:`Delete ${fs.length} boards? This can't be undone.\n\n${fs.slice(0,8).map(f=>'• '+f.name).join('\n')}${fs.length>8?'\n…':''}`))return;
+  const gone=new Set(fs.map(f=>f.id));S.files=S.files.filter(f=>!gone.has(f.id));S.open=S.open.filter(x=>!gone.has(x));gone.forEach(id=>homeSel.delete(id));
+  if(gone.has(S.active)){file=null;const next=S.open[S.open.length-1];if(next)openFile(next);else goHome()}else{renderTabs();if(S.active==='home')renderHome()}persist();toast(fs.length===1?'Deleted':`Deleted ${fs.length} boards`)}
+function moveFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filter(Boolean);if(!fs.length)return;pickFolder(fs.length===1?fs[0].folder||null:null,to=>{fs.forEach(f=>f.folder=to);homeSel.clear();persist();renderHome();toast(fs.length===1?'Moved':`Moved ${fs.length} boards`)},fs.length===1?fs[0].id:null)}
+function selCtx(anchor){const n=homeSel.size;ctxMenu(anchor,[{label:`Move ${n} boards to folder…`,fn:()=>moveFiles([...homeSel])},{label:`Download ${n} boards`,fn:()=>{const fs=selFiles();exportBundle('driftboard-'+fs.length+'-boards',{driftboard:3,files:fs},fs)}},{label:'Clear selection',fn:()=>{homeSel.clear();renderHome()}},{label:`Delete ${n} boards`,danger:true,fn:()=>deleteFiles([...homeSel])}])}
 function setBodyMode(){document.body.className=(S.active==='home'?'home ':'has-file ')+'mode-'+mode+(window.driftNative?' native':'');applySides()}
 function openFile(id){endEdit();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
   if(!S.open.includes(id))S.open.push(id);S.active=id;
@@ -897,10 +945,10 @@ function renameFolder(id){const f=folderById(id);const n=prompt('Folder name',f.
 // thumbnails (cached by last edit time)
 const thumbCache=new Map();
 function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return thumbCache.get(key);
-  const m=mode;mode=f.kind;let out='';noAssets=true;
+  const m=mode;mode=f.kind;let out='';noAssets=true;zFile=f;
   try{if(f.kind==='present'){const s=f.slides[0];out=`<svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}" preserveAspectRatio="xMidYMid meet"><rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}</svg>`}
     else{const its=f.items;const r=withItems(its,()=>union(its));if(r){const pad=Math.max(r.w,r.h)*.06+10;out=`<svg viewBox="${r.x-pad} ${r.y-pad} ${r.w+pad*2} ${r.h+pad*2}" preserveAspectRatio="xMidYMid meet">${sceneSVG(its)}</svg>`}}}
-  finally{mode=m;noAssets=false}
+  finally{mode=m;noAssets=false;zFile=null}
   thumbCache.set(key,out);return out}
 function ago(t){const s=(Date.now()-t)/1000;if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';if(s<86400*7)return Math.floor(s/86400)+' d ago';return new Date(t).toLocaleDateString()}
 function renderHome(){
@@ -926,7 +974,11 @@ function renderHome(){
   if(recent)files=files.slice(0,24);
   if(!recent){const fs=subfolders(homeView.folder);if(fs.length){m+=`<div class="sect">Folders</div><div class="grid">`+fs.map(f=>`<div class="card folder" data-folder="${f.id}" data-dropfolder="${f.id}">${FOLDER_SVG}<div class="t"><b>${esc(f.name)}</b><small>${countIn(f.id)} item${countIn(f.id)===1?'':'s'}</small></div><button class="more" data-fmore="${f.id}" title="Folder options">⋯</button></div>`).join('')+'</div>'}}
   m+=`<div class="sect">${recent?'Recently edited':'Files'}${recent?'':` <select data-sort><option value="updated" ${homeView.sort==='updated'?'selected':''}>Last edited</option><option value="name" ${homeView.sort==='name'?'selected':''}>Name</option></select>`}</div>`;
-  if(files.length)m+='<div class="grid">'+files.map(f=>{const fp=f.folder?folderById(f.folder):null;return`<div class="card" data-open="${f.id}" draggable="true" data-dragfile="${f.id}"><div class="th">${thumbSVG(f)}</div><div class="meta"><span class="dot k-${f.kind}"></span><div class="t"><b>${esc(f.name)}</b><small>${KIND_NAME[f.kind]} · ${ago(f.updated)}${recent&&fp?' · 📁 '+esc(fp.name):''}</small></div></div><button class="more" data-more="${f.id}" title="Options">⋯</button></div>`}).join('')+'</div>';
+  for(const id of [...homeSel])if(!S.files.some(f=>f.id===id))homeSel.delete(id);
+  if(homeSel.size)m+=`<div class="selbar"><b>${homeSel.size} selected</b><button data-sact="all">Select all here</button><button data-sact="move">Move to folder…</button><button data-sact="download">Download</button><button data-sact="delete" class="danger">Delete</button><button data-sact="clear">Clear</button></div>`;
+  else if(files.length>1)m+=`<div class="selhint">Tip: Ctrl+click (or Shift+click) boards to select several, then right-click for options.</div>`;
+  homeShown=files.map(f=>f.id);
+  if(files.length)m+='<div class="grid">'+files.map(f=>{const fp=f.folder?folderById(f.folder):null;return`<div class="card${homeSel.has(f.id)?' sel':''}" data-open="${f.id}" draggable="true" data-dragfile="${f.id}"><div class="th">${thumbSVG(f)}</div><div class="meta"><span class="dot k-${f.kind}"></span><div class="t"><b>${esc(f.name)}</b><small>${KIND_NAME[f.kind]} · ${ago(f.updated)}${recent&&fp?' · 📁 '+esc(fp.name):''}</small></div></div><button class="more" data-more="${f.id}" title="Options">⋯</button></div>`}).join('')+'</div>';
   else m+=`<div class="emptyhome">${recent?'Nothing yet. Make a Jam, Design or Deck above.':'This folder is empty. Make something above, or drag files onto a folder to move them.'}</div>`;
   $('#homeMain').innerHTML=m}
 function homeClick(e){
@@ -935,13 +987,19 @@ function homeClick(e){
   if(t=g('fmore')){e.stopPropagation();folderCtx(t.dataset.fmore,t);return}
   if(t=g('newfolder')){newFolder(t.dataset.newfolder||homeView.folder);return}
   if(t=g('new')){const f=t.dataset.new==='jam'||t.dataset.new==='design'||t.dataset.new==='present'?newFile(t.dataset.new):null;f.folder=homeView.filter==='recent'?null:homeView.folder;S.files.push(f);openFile(f.id);setTimeout(renameFile,50);return}
-  if(t=g('open')){openFile(t.dataset.open);return}
+  if(t=g('sact')){const a=t.dataset.sact;if(a==='all'){homeShown.forEach(id=>homeSel.add(id));renderHome()}else if(a==='clear'){homeSel.clear();renderHome()}else if(a==='delete')deleteFiles([...homeSel]);else if(a==='move')moveFiles([...homeSel]);else if(a==='download'){const fs=selFiles();exportBundle('driftboard-'+fs.length+'-boards',{driftboard:3,files:fs},fs)}return}
+  if(t=g('open')){const id=t.dataset.open;
+    if(e.shiftKey&&homeAnchor&&homeShown.includes(homeAnchor)){const a=homeShown.indexOf(homeAnchor),b=homeShown.indexOf(id);homeShown.slice(Math.min(a,b),Math.max(a,b)+1).forEach(x=>homeSel.add(x));renderHome();return}
+    if(e.ctrlKey||e.metaKey||e.shiftKey||homeSel.size){homeSel.has(id)?homeSel.delete(id):homeSel.add(id);homeAnchor=id;renderHome();return}
+    openFile(id);return}
   if(t=g('nav')){homeView.filter=t.dataset.nav;homeView.folder=null;renderHome();return}
   if(t=g('folder')){if(homeView.filter==='recent')homeView.filter='all';homeView.folder=t.dataset.folder||null;renderHome();return}
   if(t=g('hact')){const a=t.dataset.hact;if(a==='import')$('#fileIn').click();else if(a==='importdir')startFolderImport();else if(a==='libloc')$('#libLoc').click();else backupAll();return}}
 $('#home').addEventListener('click',homeClick);
 $('#home').addEventListener('change',e=>{if(e.target.matches('[data-sort]')){homeView.sort=e.target.value;renderHome()}});
-$('#home').addEventListener('contextmenu',e=>{const c=e.target.closest('[data-open]');const f=e.target.closest('.folder[data-folder]');if(c){e.preventDefault();fileCtx(c.dataset.open,{getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY})})}else if(f){e.preventDefault();folderCtx(f.dataset.folder,{getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY})})}});
+$('#home').addEventListener('contextmenu',e=>{const at={getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY,top:e.clientY,right:e.clientX})};const c=e.target.closest('[data-open]');const f=e.target.closest('.folder[data-folder],.tree [data-folder]');
+  if(c){e.preventDefault();if(homeSel.size>1&&homeSel.has(c.dataset.open))selCtx(at);else fileCtx(c.dataset.open,at)}else if(f&&f.dataset.folder){e.preventDefault();folderCtx(f.dataset.folder,at)}});
+addEventListener('keydown',e=>{if(S.active!=='home'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.key==='Delete'||e.key==='Backspace')&&homeSel.size){e.preventDefault();deleteFiles([...homeSel])}else if(e.key==='Escape'&&homeSel.size){homeSel.clear();renderHome()}else if((e.ctrlKey||e.metaKey)&&e.key==='a'&&homeShown.length){e.preventDefault();homeShown.forEach(id=>homeSel.add(id));renderHome()}});
 // drag a file card onto a folder (card or sidebar) to move it
 let dragId=null;
 $('#home').addEventListener('dragstart',e=>{const c=e.target.closest('[data-dragfile]');if(c){dragId=c.dataset.dragfile;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragId)}});
@@ -961,12 +1019,18 @@ addEventListener('pointerdown',e=>{const m=$('#ctxMenu');if(m&&!e.target.closest
 function fileCtx(id,anchor){const f=S.files.find(x=>x.id===id);ctxMenu(anchor,[
   {label:'Open',fn:()=>openFile(id)},
   {label:'Rename',fn:()=>{const n=prompt('Name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome();renderTabs()}}},
-  {label:'Move to folder…',fn:()=>pickFolder(f.folder||null,to=>{f.folder=to;persist();renderHome()},id)},
+  {label:'Move to folder…',fn:()=>moveFiles([id])},
   {label:'Duplicate',fn:()=>{const c=clone(f);c.id=uid();c.name=f.name+' copy';c.updated=Date.now();S.files.push(c);persist();renderHome()}},
-  {label:'Download as file',fn:()=>download(fname(f.name)+'.driftboard.json',new Blob([JSON.stringify({driftboard:3,files:[f]})],{type:'application/json'}))},
+  {label:'Download as file',fn:()=>exportBundle(fname(f.name)+'.driftboard',{driftboard:3,files:[f]},[f])},
+  {label:homeSel.has(id)?'Unselect':'Select',fn:()=>{homeSel.has(id)?homeSel.delete(id):homeSel.add(id);renderHome()}},
   {label:'Delete',danger:true,fn:()=>deleteFileById(id)}])}
 function folderCtx(id,anchor){ctxMenu(anchor,[{label:'Open',fn:()=>{homeView.filter=homeView.filter==='recent'?'all':homeView.filter;homeView.folder=id;renderHome()}},{label:'Rename',fn:()=>renameFolder(id)},{label:'New folder inside',fn:()=>newFolder(id)},
-  {label:'Move to folder…',fn:()=>pickFolder(folderById(id).parent||null,to=>{if(to===id||isInside(to,id)){toast("A folder can't go inside itself");return}folderById(id).parent=to;persist();renderHome()},null,id)},{label:'Delete folder',danger:true,fn:()=>deleteFolder(id)}])}
+  {label:'Move to folder…',fn:()=>pickFolder(folderById(id).parent||null,to=>{if(to===id||isInside(to,id)){toast("A folder can't go inside itself");return}folderById(id).parent=to;persist();renderHome()},null,id)},{label:'Delete folder (keep its boards)',danger:true,fn:()=>deleteFolder(id)},{label:'Delete folder and everything in it',danger:true,fn:()=>deleteFolderDeep(id)}])}
+function deleteFolderDeep(id){const fo=folderById(id);if(!fo)return;const ids=new Set([id]);let grew=true;while(grew){grew=false;for(const x of S.folders)if(x.parent&&ids.has(x.parent)&&!ids.has(x.id)){ids.add(x.id);grew=true}}
+  const fs=S.files.filter(f=>f.folder&&ids.has(f.folder));
+  if(!confirm(`Delete the folder “${fo.name}”${ids.size>1?`, its ${ids.size-1} subfolder${ids.size===2?'':'s'}`:''} and the ${fs.length} board${fs.length===1?'':'s'} inside? This can't be undone.`))return;
+  const gone=new Set(fs.map(f=>f.id));S.files=S.files.filter(f=>!gone.has(f.id));S.open=S.open.filter(x=>!gone.has(x));S.folders=S.folders.filter(x=>!ids.has(x.id));
+  if(homeView.folder&&ids.has(homeView.folder))homeView.folder=fo.parent||null;if(gone.has(S.active)){file=null;goHome()}else{renderTabs();renderHome()}persist();toast(`Deleted “${fo.name}”`)}
 function pickFolder(current,done,fileId,folderId){let chosen=current;
   const draw=()=>{let h=`<h3>Move to folder</h3><div class="tree"><button class="nav ${chosen===null?'on':''}" data-pick="">⌂ Top level</button>`;
     const walk=(pid,d)=>{for(const f of subfolders(pid)){if(folderId&&(f.id===folderId))continue;h+=`<button class="nav ${chosen===f.id?'on':''}" data-pick="${f.id}" style="--d:${d+1}">📁 ${esc(f.name)}</button>`;walk(f.id,d+1)}};walk(null,0);
@@ -977,8 +1041,7 @@ function pickFolder(current,done,fileId,folderId){let chosen=current;
     $('#modal').classList.remove('show');if(a.dataset.mact==='ok')done(chosen)}}
 $('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')$('#modal').classList.remove('show')});
 
-function deleteFileById(id){const f=S.files.find(x=>x.id===id);if(!f)return;if(!confirm(`Delete “${f.name}”? This can't be undone.`))return;S.files=S.files.filter(x=>x!==f);const wasOpen=S.open.includes(id);S.open=S.open.filter(x=>x!==id);
-  if(S.active===id){file=null;const next=S.open[S.open.length-1];if(next)openFile(next);else goHome()}else{renderTabs();if(S.active==='home')renderHome()}persist()}
+function deleteFileById(id){deleteFiles([id])}
 
 // file menu (⋯ in the top bar)
 $('#menuBtn').onclick=e=>{e.stopPropagation();renderMenu();$('#menu').classList.toggle('show')};
@@ -1025,9 +1088,9 @@ const IP={el:null,start:0};
 function ipShow(html,done){let el=IP.el;if(!el){el=IP.el=document.createElement('div');el.id='impPanel';document.body.appendChild(el)}el.innerHTML=html+(done?`<div class="ipBtns"><button id="ipClose">Close</button></div>`:'');if(done)$('#ipClose').onclick=()=>{el.remove();IP.el=null}}
 const ipTime=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60)+' min '+(s%60)+' s'};
 function ipProgress(st){const pct=st.total?Math.round(st.i/st.total*100):0;const el=Date.now()-IP.start;const eta=st.i>0&&st.i<st.total?` · about ${ipTime(el/st.i*(st.total-st.i))} left`:'';
-  ipShow(`<b>Importing boards</b><div class="ipBar"><i style="width:${pct}%"></i></div><div>${st.i} of ${st.total} boards (${pct}%)${eta}</div><div class="ipCur">${esc(st.cur||'')}${st.imgs?` · image ${st.img} of ${st.imgs}`:''}</div><div class="ipSub">${st.n} added${st.skip?`, ${st.skip} already in library`:''}${st.bad?`, ${st.bad} failed`:''}${st.missing?`, ${st.missing} images not found`:''} · ${st.stored} images stored</div><div class="ipSub">You can keep working while this runs. Don't close Driftboard.</div>`)}
+  ipShow(`<b>Importing boards</b><div class="ipBar"><i style="width:${pct}%"></i></div><div>${st.i} of ${st.total} boards (${pct}%)${eta}</div><div class="ipCur">${esc(st.cur||'')}${st.imgs?` · image ${st.img} of ${st.imgs}`:''}</div><div class="ipSub">${st.n} added${st.replaced?`, ${st.replaced} updated`:''}${st.bad?`, ${st.bad} failed`:''}${st.missing?`, ${st.missing} images not found`:''} · ${st.stored} images stored</div><div class="ipSub">You can keep working while this runs. Don't close Driftboard.</div>`)}
 // list: picked files. .json files are boards; .zip files are backups (board json + assets/); anything else is an image that boards may point at by relative path.
-async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;
+async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,replaced:0,kept:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;const madeFolders=new Set();
   ipProgress(st);
   const rel=f=>normPath(f.webkitRelativePath||f.name);const byPath=new Map(),byName=new Map();
   for(const f of list){byPath.set(rel(f),f);byName.set(f.name.toLowerCase(),f)}
@@ -1041,21 +1104,27 @@ async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total
   for(let i=0;i<boards.length;i++){const B=boards[i];st.i=i;st.cur=B.f.name.split('/').pop().replace(/\.driftboard\.json$|\.json$/i,'');st.img=0;st.imgs=0;ipProgress(st);
     try{const d=JSON.parse(await B.text());let arr=d.files||(d.boards?d.boards.map(b=>({...b,kind:'jam'})):d.board?[{...d.board,kind:'jam'}]:null);if(!arr||!arr.length)throw new Error('not a Driftboard file');
       for(const fo of (d.folders||[]))if(!folderById(fo.id))S.folders.push({...fo});
-      const dirFolder=B.dirParts.length?ensureFolderPath(B.dirParts,homeView.folder):null;
+      let dirFolder;const getDirFolder=()=>{if(dirFolder===undefined){const before=new Set(S.folders.map(x=>x.id));dirFolder=B.dirParts.length?ensureFolderPath(B.dirParts,homeView.folder):null;S.folders.forEach(x=>{if(!before.has(x.id))madeFolders.add(x.id)})}return dirFolder};
       for(const b of arr){
-        // the same board imported before (same id) is skipped, so a stopped import can simply be run again
-        if(b.id&&S.files.find(x=>x.id===b.id)){st.skip++;continue}
+        // same id as a board already here: replace it if it hasn't been edited since it was imported, otherwise keep both
+        const ex=b.id?S.files.find(x=>x.id===b.id):null;let replaceAt=-1;
+        if(ex){if(!ex.importHash||contentHash(ex)===ex.importHash)replaceAt=S.files.indexOf(ex);else{b.id=uid();b.name=(b.name||'Untitled')+' (re-imported)';st.kept++}}
         if(!b.kind)b.kind='jam';normalizeFile(b);st.cur=b.name||st.cur;
         let cnt=0;imageRefs(b,()=>cnt++);st.imgs=cnt;st.img=0;let lastDraw=0;
         const r=await internalize(b,B.lookup,()=>{st.img++;st.stored++;const t=Date.now();if(t-lastDraw>250){lastDraw=t;ipProgress(st)}});
         st.missing+=r.missing;st.stored-=r.missing;
-        if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder&&dirFolder)b.folder=dirFolder;
-        if(!b.id)b.id=uid();S.files.push(b);lastId=b.id;st.n++}
+        if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder)b.folder=getDirFolder();
+        if(!b.id)b.id=uid();b.importHash=contentHash(b);
+        if(replaceAt>=0){b.folder=ex.folder;S.files[replaceAt]=b;dirtyIds.add(b.id);histMap.delete(b.id);(ex.slides||[]).forEach(sl=>histMap.delete(sl.id));if(file===ex)st.reopen=b.id;st.replaced++}
+        else{S.files.push(b);st.n++}lastId=b.id}
       await persist();if(S.active==='home')renderHome()}catch(err){st.bad++;badNames.push(B.f.name.split('/').pop());console.warn('import failed',B.f.name,err)}}
   st.i=boards.length;
   const took=ipTime(Date.now()-IP.start);
-  ipShow(`<b>${st.bad?'Import finished with problems':'Import finished'}</b><div class="ipBar"><i style="width:100%"></i></div><div>${st.n} board${st.n===1?'':'s'} added${st.skip?`, ${st.skip} already in your library (skipped)`:''} in ${took}.</div><div class="ipSub">${st.stored} images stored${st.missing?`, ${st.missing} images not found (shown as grey boxes)`:''}.</div>${st.bad?`<div class="ipErr">${st.bad} could not be read:<br>${badNames.slice(0,12).map(esc).join('<br>')}${badNames.length>12?'<br>…':''}</div>`:''}`,true);
-  if(st.n===1&&!st.bad&&!st.skip&&boards.length===1)openFile(lastId);else goHome()}
+  ipShow(`<b>${st.bad?'Import finished with problems':'Import finished'}</b><div class="ipBar"><i style="width:100%"></i></div><div>${st.n} board${st.n===1?'':'s'} added${st.replaced?`, ${st.replaced} updated to the new version`:''} in ${took}.</div>${st.kept?`<div class="ipSub">${st.kept} board${st.kept===1?' was':'s were'} edited in Driftboard since the last import, so the new version was added next to ${st.kept===1?'it':'them'} as “(re-imported)”.</div>`:''}<div class="ipSub">${st.stored} images stored${st.missing?`, ${st.missing} images not found (shown as grey boxes)`:''}.</div>${st.bad?`<div class="ipErr">${st.bad} could not be read:<br>${badNames.slice(0,12).map(esc).join('<br>')}${badNames.length>12?'<br>…':''}</div>`:''}`,true);
+  pruneEmptyFolders(madeFolders);persist();
+  const clean=!st.bad&&!st.missing&&!st.kept;if(clean){const el=IP.el;setTimeout(()=>{if(IP.el===el&&el){el.remove();IP.el=null}},boards.length===1?1500:8000)}
+  gcAssets().catch(()=>{});
+  if(st.reopen){openFile(st.reopen)}else if(st.n===1&&!st.bad&&!st.replaced&&boards.length===1)openFile(lastId);else goHome()}
 function exportCss(){return[...document.styleSheets].flatMap(s=>{try{return[...s.cssRules]}catch(e){return[]}}).filter(x=>x.selectorText&&x.selectorText.startsWith('.txt')).map(x=>x.cssText).join('')+'.txt{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}'}
 function svgDoc(list,r,bg,scale){const defs=$('#stage defs').outerHTML;return`<svg xmlns="${NS}" width="${r.w*scale}" height="${r.h*scale}" viewBox="${r.x} ${r.y} ${r.w} ${r.h}"><style>${exportCss()}</style>${defs}${bg?`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${bg}"/>`:''}${sceneSVG(list)}</svg>`}
 async function exportPngOf(list,r,bg,name){const scale=Math.min(2,4000/Math.max(r.w,r.h));await ensureAssets(file);const svg=await inlineAssets(svgDoc(list,r,bg,scale));
@@ -1158,6 +1227,8 @@ if(window.driftNative&&driftNative.onUpdateReady)driftNative.onUpdateReady(v=>{l
   if(!S.files.length){S.files.push(starterFile('jam'),starterFile('design'),starterFile('present'))}
   if(S.active&&S.active!=='home'&&S.files.find(f=>f.id===S.active))openFile(S.active);else goHome();
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+  if(!S.pruned151){const roots=S.folders.filter(f=>!f.parent&&f.name==='Figma boards');const ids=new Set();const add=id=>{ids.add(id);S.folders.filter(x=>x.parent===id).forEach(x=>add(x.id))};roots.forEach(r=>add(r.id));
+    if(ids.size&&pruneEmptyFolders(ids))renderHome&&S.active==='home'&&renderHome();S.pruned151=true;persist()}
   // move any embedded data: images into the asset store, then drop images nothing uses
   try{let moved=false;for(const f of S.files){const r=await internalize(f,null);if(r.changed){dirtyIds.add(f.id);moved=true}}if(moved){await persist();thumbCache.clear()}await gcAssets()}catch(e){console.warn('asset upkeep',e)}
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
