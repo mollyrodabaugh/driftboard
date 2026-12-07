@@ -258,7 +258,7 @@ function relayoutMembership(moved){if(mode==='jam')return;const frames=ctx.items
 /* ---------- rendering ---------- */
 const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:24}[it.type]||(mode==='present'?36:18));
 // Figma-style typography: lh (px) or lhp (multiplier ≤4, else percent), ls letter spacing px, case, autosize, overflow
-function typoCSS(it){let c='';if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
+function typoCSS(it){let c='';if(it.lh==='normal')c+='line-height:normal;';else if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
   if(it.ls)c+=`letter-spacing:${+it.ls}px;`;const tt={upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case];if(tt)c+=`text-transform:${tt};`;
   if(it.autosize==='width')c+='white-space:pre;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
 function paraHTML(it){const txt=String(it.text??'');if(!(+it.ps>0)||!txt.includes('\n'))return esc(txt);const ps=txt.split('\n');return ps.map((p,i)=>`<div style="${i<ps.length-1?`margin-bottom:${+it.ps}px;`:''}flex-shrink:0">${esc(p)||'&#8203;'}</div>`).join('')}
@@ -702,7 +702,7 @@ function placeEditor(){if(!editing)return;const it=editing;const z=view.z;
   let b=bbox(it);if(it.type==='diamond')b={...b,x:b.x+b.w*.15,w:b.w*.7};const p=toS(b.x,b.y);const fs=defFs(it)*z;
   const pad=it.type==='sticky'?14*z:it.type==='text'?0:10*z;
   const ta=it.align||((it.type==='sticky'||it.type==='text')?'left':'center');
-  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:String(weightOf(it)||400),fontStyle:it.italic?'italic':'normal',fontFamily:it.font?fontStack(it.font):'',lineHeight:+it.lh>0?(it.lh*z)+'px':+it.lhp>0?String(+it.lhp<=4?+it.lhp:+it.lhp/100):'',letterSpacing:it.ls?(it.ls*z)+'px':'',textTransform:{upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case]||'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
+  Object.assign(editor.style,{left:p.x+'px',top:p.y+'px',width:Math.max(b.w*z,40)+'px',height:Math.max(b.h*z,fs*1.4)+'px',fontSize:fs+'px',fontWeight:String(weightOf(it)||400),fontStyle:it.italic?'italic':'normal',fontFamily:it.font?fontStack(it.font):'',lineHeight:it.lh==='normal'?'normal':+it.lh>0?(it.lh*z)+'px':+it.lhp>0?String(+it.lhp<=4?+it.lhp:+it.lhp/100):'',letterSpacing:it.ls?(it.ls*z)+'px':'',textTransform:{upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case]||'',padding:pad+'px',textAlign:ta,background:it.type==='sticky'?it.fill:(it.fill&&it.fill!=='none'?it.fill:'rgba(255,255,255,.9)'),color:it.ink||'#1f1d1a'});
   if(!['sticky','text'].includes(it.type)&&(!it.valign||it.valign==='middle')){const lines=editor.value.split('\n').length;editor.style.paddingTop=Math.max(pad,(b.h*z-lines*fs*1.3)/2)+'px'}
 }
 editor.addEventListener('input',()=>{if(!editing)return;if(editing.type==='table'&&editCell){const cell=editing.cells[editCell.r][editCell.c];cell.text=editor.value;delete cell.runs;render();save();return}editing.text=editor.value;delete editing.runs;if(editing.type==='code'){const n=editor.value.split('\n').length;editing.h=Math.max(editing.h,n*(editing.fs||14)*1.5+52)}if(editing.type==='text')fitText(editing);placeEditor();render();save()});
