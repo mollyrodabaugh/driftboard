@@ -1,0 +1,49 @@
+{
+  "name": "driftboard",
+  "version": "1.4.0",
+  "description": "Personal whiteboard, design and presentation app",
+  "main": "main.js",
+  "keywords": [],
+  "author": "Molly",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "Driftboard",
+  "build": {
+    "appId": "app.driftboard.desktop",
+    "productName": "Driftboard",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Driftboard",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Driftboard-Setup-${version}.exe"
+    }
+  }
+}

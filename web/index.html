@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Driftboard</title>
+<meta name="theme-color" content="#f6f4ef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Driftboard">
+<meta name="description" content="A personal whiteboard, design and presentation app.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="mode-jam">
+<svg id="stage" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1.1" fill="#d4cfc4"/></pattern>
+    <marker id="ahc" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse" markerUnits="strokeWidth"><circle cx="5" cy="5" r="4" fill="context-stroke"/></marker>
+    <marker id="ahd" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M5,0 L10,5 L5,10 L0,5 z" fill="context-stroke"/></marker>
+    <marker id="ahb" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M4,0 h2 v10 h-2 z" fill="context-stroke"/></marker>
+    <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+    <filter id="sh" x="-10%" y="-10%" width="130%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#3b2f1a" flood-opacity=".16"/></filter>
+    <filter id="sh2" x="-5%" y="-5%" width="110%" height="115%"><feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#000" flood-opacity=".12"/></filter>
+  </defs>
+  <rect id="grid" width="100%" height="100%" fill="url(#dots)"/>
+  <g id="world"></g>
+  <g id="overlay"></g>
+</svg>
+
+<!-- top bar: home + open-file tabs -->
+<div id="bar">
+  <button id="homeBtn" title="Home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-5v-6h-4v6H5a1 1 0 01-1-1z"/></svg></button>
+  <div id="tabstrip"></div>
+  <div id="barR">
+    <button id="leftToggle" class="only-dp" title="Layers / slides"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+    <button id="rightToggle" class="only-dp" title="Inspector"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    <button id="playBtn" class="only-present" title="Present (P)"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg><span class="hide-sm">Present</span></button>
+    <button id="undoBtn" class="only-file" title="Undo (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/></svg></button>
+    <button id="redoBtn" class="only-file" title="Redo (Shift+Ctrl/⌘+Z)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/></svg></button>
+    <button id="menuBtn" class="only-file" title="File menu"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></svg></button>
+  </div>
+</div>
+
+<!-- home -->
+<div id="home">
+  <aside id="homeSide"></aside>
+  <main id="homeMain"></main>
+</div>
+<div id="modal"><div id="modalBox"></div></div>
+
+<!-- files menu -->
+<div id="menu">
+  <button class="mi only-native" id="libLoc" style="font-weight:600"><span>📁 Library location…</span></button>
+  <h4 id="menuTitle">This file</h4>
+  <button class="mi" id="renameFile"><span>Rename</span></button>
+  <button class="mi" id="dupFile"><span>Duplicate</span></button>
+  <button class="mi" id="moveFile"><span>Move to folder…</span></button>
+  <button class="mi" id="deleteFile"><span>Delete</span></button>
+  <h4>Export &amp; backup</h4>
+  <button class="mi" id="exportPng"><span id="lblPng">Export as PNG</span></button>
+  <button class="mi" id="exportSvg"><span id="lblSvg">Export as SVG</span></button>
+  <button class="mi" id="exportPdf"><span id="lblPdf">Export as PDF</span></button>
+  <button class="mi" id="exportJson"><span>Save this file (.json / .zip)</span></button>
+  <button class="mi" id="exportAll"><span>Back up everything</span></button>
+  <button class="mi" id="importJson"><span>Open files or backup…</span></button>
+  <h4>Help</h4>
+  <div class="help" id="helpText"></div>
+</div>
+
+<!-- jam floating props -->
+<div id="props" class="panel"></div>
+
+<!-- design/present side panels -->
+<aside id="left" class="side"></aside>
+<aside id="right" class="side"></aside>
+
+<!-- toolbar -->
+<div id="tools" class="panel"></div>
+
+<div id="zoom" class="panel">
+  <button id="gridBtn" class="only-jam" title="Dot grid on/off (Ctrl/⌘+')"><svg viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.4"/><circle cx="12" cy="6" r="1.4"/><circle cx="18" cy="6" r="1.4"/><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/><circle cx="6" cy="18" r="1.4"/><circle cx="12" cy="18" r="1.4"/><circle cx="18" cy="18" r="1.4"/></g></svg></button>
+  <button id="zoomOut" title="Zoom out" class="hide-sm"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="zoomPct" title="Zoom to fit">100%</button>
+  <button id="zoomIn" title="Zoom in" class="hide-sm"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+
+<!-- presenter -->
+<div id="player">
+  <svg id="playSvg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+  <div id="playNotes"></div><div id="playBar"><button id="playPrev">‹</button><span id="playNum"></span><button id="playNext">›</button><button id="playNotesBtn" title="Speaker notes (N)">Notes</button><button id="playPresenter" title="Open presenter view in a new window">Presenter view</button><button id="playExit">✕</button></div>
+</div>
+
+<div id="printArea"></div>
+<textarea id="editor" spellcheck="true"></textarea>
+<input type="file" id="fileIn" accept=".json,.zip,application/json,application/zip,image/*" multiple hidden>
+<input type="file" id="dirIn" webkitdirectory multiple hidden>
+<input type="file" id="imgIn" accept="image/*" hidden>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

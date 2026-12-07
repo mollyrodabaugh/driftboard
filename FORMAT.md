@@ -1,0 +1,78 @@
+# Driftboard file format (import/backup JSON)
+
+A backup or import file looks like this:
+
+```json
+{ "driftboard": 3,
+  "folders": [ { "id": "f1", "name": "Client work", "parent": null },
+               { "id": "f2", "name": "2026", "parent": "f1" } ],
+  "files": [ ... ] }
+```
+
+Import merges folders by `id` (an existing id is kept as is). A file whose `folder` isn't found goes to the top level. Version 2 files (no `folders`) still import.
+
+## File records
+
+| kind | holds | notes |
+|---|---|---|
+| `jam` | `items: [...]` | whiteboard |
+| `design` | `items: [...]` | frames/artboards plus layers |
+| `present` | `slides: [{id, items, bg, notes, trans}]`, `cur: 0` | every slide is 1920×1080. `trans` is one of fade, slide, zoom or rise |
+
+Every file has `id`, `kind`, `name`, `folder` (a folder id or null), `updated` (ms epoch) and `view` (null means fit to the content when opened).
+
+## Items
+
+The canvas uses world units. y increases downward. List order is stacking order, back to front (frames and sections always draw first).
+
+All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 to 1).
+
+- **frame**: `name`, `fill`, `stroke`, `sw`, `r` (corner radius).
+  - In a **jam** file a frame is a **Section**: a coloured, named area. Good section fills are `#FFF3C4 #FFE4D1 #FFE0EA #DFF3DA #DCEBFF #ECE3FF #EFEDE8 #FFFFFF`, though any hex works.
+  - Children are found by **containment**: anything fully inside the frame's bounds belongs to it and moves with it.
+  - Auto-layout frames (design) also have `layout: {dir:'h'|'v', gap, pad, align:'start'|'center'|'end', hug, fill}` and an ordered `kids: [ids]`.
+  - Components: the main frame has `component: true`. An instance is `{type:'frame', instanceOf: mainId, x,y,w,h}`, and it draws the main's children.
+- **sticky**: `fill`, `text`, `fs`, `bold`, `ink`.
+- **rect | ellipse | diamond**: `fill` (or `'none'`), `stroke` (or `'none'`), `sw`, `r` (rect only), `text`, `fs`, `bold`, `italic`, `ink`, `align` (left/center/right), `valign` (top/middle/bottom), `font` ('' | 'serif' | 'mono').
+- **text**: `text` (plain, `\n` for line breaks), `fs`, `bold`, `italic`, `ink`, `align`, `font`, `w`. `h` is recomputed from the content.
+- **image**: `src` (a data: URL, ideally ≤2000px), `fit:'cover'` to crop instead of stretch, `r`.
+- **pen**: `x, y`, `pts: [x0,y0,x1,y1,…]` relative to x,y, `stroke`, `sw`.
+- **connector**: `from` and `to`, each either `{id}` (attached to an item) or `{x,y}`. Also `stroke`, `sw`, `dash`, `text` (a label), `route` (`straight` default, `elbow`, `curved`), `startHead` and `endHead` (`none`, `arrow`, `triangle`, `circle`, `diamond`, `bar`; default start none, end arrow). The old `head:false` still means no end arrowhead.
+- **More shapes** (same fields as rect: fill, stroke, sw, text, fs, ink, align, valign…): `triangle`, `star` (`points` default 5, `inner` radius ratio default 0.45), `polygon` (`sides` default 6), `hexagon`, `parallelogram` (`skew` as a fraction of w, default 0.2), `arrowRight`, `arrowLeft`, `chevron`.
+- **table**: `rows`, `cols`, `colW: [px…]` (default 140), `rowH: [px…]` (default 44), `cells: [[{text, runs, fill, bold, align, ink, fs}…]…]` (row-major), `header` (row 0 is bold unless `false`), `fs` (default 14), `ink`, `fill`, `stroke`, `r`. `w`/`h` are computed from colW/rowH.
+- **emoji** (stamp): `emoji` (any emoji string), `x, y`, `size` (px, default 64; w = h = size).
+- **code**: `text`, `lang` (label shown at top), `x, y, w, h` (default 480×200), `fs`, `fill` (default dark).
+- **link**: `url` (http/https/mailto), `title` (blank = the site name), `image` (optional data: URL thumbnail), `x, y, w, h` (default 340×92).
+- **pen** variants: `hl:true` = highlighter (translucent, wide `sw` ≈ 22), `washi:true` = washi tape (straight strip, `sw` ≈ 30, `pts` with 2 points).
+
+## Fields any item can have
+
+- `op`: opacity 0–1.
+- `rot`: rotation in degrees, clockwise, around the item's centre.
+- `dash`: `true` (auto dash from `sw`) or an array like `[8,4]`. `sw` is stroke width.
+- `fill` can be a gradient instead of a hex: `{type:'linear', angle, stops:[{at:0,color:'#…'},{at:1,color:'#…'}]}` or `{type:'radial', cx, cy, r, stops:[…]}` (cx/cy/r are 0–1 fractions of the box, default 0.5).
+- `shadow`: `[{x, y, blur, color}]` (one object is also accepted; color can be rgba()). Spread isn't supported. `blur`: layer blur radius in px.
+- `runs`: rich text on text, sticky, shapes and table cells: `[{text, bold, italic, underline, strike, ink, fs, font, link}]`. Their joined text should equal `text` (if `text` is missing it's filled from the runs). Editing the text in the app turns it back into plain text.
+- `g`: a group id. Items sharing the same `g` select and move together. There is no group item.
+- `locked: true`: can't be selected or moved until unlocked.
+
+## Images and size
+
+Images are never downscaled. An image item's `src` (and a link's `image`) can be:
+- `"assets/<sha1>.<ext>"` (recommended for big boards): a path **relative to the folder holding the .json**. The file holds the original bytes. `<sha1>` is the lowercase hex SHA-1 of those bytes, and `<ext>` is png, jpg, gif, webp, svg, avif or bmp. Other relative paths (e.g. `img/photo one.png`, `../shared/x.png`) also work; the app hashes them and rewrites them to the `assets/<sha1>.<ext>` form.
+- a `data:` URL (any image type). It is moved into the image store on import.
+- an `https:` URL (loaded live; not stored).
+
+The app stores each image once (de-duplicated by hash) as a Blob in IndexedDB. Far zoomed out it draws a ≤1024px preview; up close, in Present and in exports it uses the original. Images nothing uses are cleaned up at startup.
+
+On the desktop app, **Menu → Library location…** moves the whole library (boards and images) to another folder, e.g. `E:\Driftboard\Library`, and restarts. The old copy is kept until you choose to delete it.
+
+## Importing
+
+**Import a folder…** (Home sidebar) is the way to bring in boards with image files: pick a folder such as `Figma boards`; every .json inside it (any depth) is imported, its `assets/` paths are resolved against that .json's own folder, and subfolders become Driftboard folders (unless a file names its own `folder`). Images that can't be found draw as grey boxes and are counted in the message.
+
+**Open files or backup…** accepts several .json and .zip files at once (imported in order; a bad file is skipped and counted). If you also select the image files, `assets/...` paths are matched by file name. Dragging files onto the window works too.
+
+**Backups**: "Save this file" and "Back up everything" write plain .json when there are no stored images, otherwise a .zip with the .json at the top and an `assets/` folder of original files. That .zip imports directly (stored or deflated zips, zip64 read). The same layout unzipped can be imported with Import a folder. A file whose `id` already exists is imported as a copy named "(imported)".
+
+Colours are `#rrggbb` unless noted.
