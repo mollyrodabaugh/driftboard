@@ -57,6 +57,7 @@ const DB={
   db:null,
   open(){return new Promise((res,rej)=>{const r=indexedDB.open('driftboard',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
   get(k){return new Promise((res,rej)=>{const r=this.db.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
+  getMany(ks){return new Promise((res,rej)=>{const out=new Array(ks.length);if(!ks.length)return res(out);const t=this.db.transaction('kv');const st=t.objectStore('kv');ks.forEach((k,i)=>{st.get(k).onsuccess=e=>{out[i]=e.target.result}});t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
   keys(prefix){return new Promise((res,rej)=>{if(!this.db)return res([]);const r=this.db.transaction('kv').objectStore('kv').getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff'));r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
   set(k,v){return this.batch([[k,v]])},
   batch(puts,dels=[]){return new Promise((res,rej)=>{if(!this.db)return res();const t=this.db.transaction('kv','readwrite');const st=t.objectStore('kv');for(const [k,v] of puts)st.put(v,k);for(const k of dels)st.delete(k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('storage full?'))})}
@@ -161,16 +162,18 @@ function newSlide(){return{id:uid(),items:[],bg:'#ffffff'}}
 let saveT=null;
 function save(){if(!file||S.active==='home')return;dirtyIds.add(file.id);if(!act)applyLayouts();file.updated=Date.now();file.view={...view};clearTimeout(saveT);saveT=setTimeout(persist,300)}
 // Storage: one small 'meta' record (folders, tabs, file list) plus one record per file's content, so big boards save quickly.
-const savedIds=new Set(),dirtyIds=new Set();const META_KEYS=['id','kind','name','folder','updated'];
+const savedIds=new Set(),dirtyIds=new Set();const META_KEYS=['id','kind','name','folder','updated','view'];
+// panning/zooming only touches the small 'meta' record, not the board itself
+function saveView(){if(!file||S.active==='home')return;file.view={...view};clearTimeout(saveT);saveT=setTimeout(persist,500)}
 function persist(){S.mode=mode;
   const meta={v:3,pruned151:S.pruned151,folders:S.folders,open:S.open,active:S.active,grid:S.grid,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);return m})};
   const puts=[['meta',meta]];const ids=new Set();
   for(const f of S.files){ids.add(f.id);if(!savedIds.has(f.id)||dirtyIds.has(f.id)){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];puts.push(['file:'+f.id,c])}}
-  const dels=[...savedIds].filter(id=>!ids.has(id)).map(id=>'file:'+id);
+  const dels=[...savedIds].filter(id=>!ids.has(id)).flatMap(id=>['file:'+id,'bthumb:'+id]);
   const wrote=puts.slice(1).map(p=>p[0].slice(5));dirtyIds.clear();
-  return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));dels.forEach(k=>savedIds.delete(k.slice(5)))}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
+  return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));dels.forEach(k=>k.startsWith('file:')&&savedIds.delete(k.slice(5)))}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
 async function loadState(){const meta=await DB.get('meta');
-  if(meta&&meta.files){const files=[];for(const m of meta.files){const c=await DB.get('file:'+m.id);if(!c)continue;files.push({...c,...m});savedIds.add(m.id)}
+  if(meta&&meta.files){const files=[];const cs=await DB.getMany(meta.files.map(m=>'file:'+m.id));meta.files.forEach((m,i)=>{const c=cs[i];if(!c)return;if(m.view===undefined)delete m.view;files.push({...c,...m});savedIds.add(m.id)});
     return{v:3,pruned151:meta.pruned151,folders:meta.folders||[],open:meta.open||[],active:meta.active,grid:meta.grid,last:meta.last||{},mode:meta.mode,files}}
   const st=await DB.get('state');
   if(st&&st.files&&st.files.length){st._legacy=true;return st}
@@ -181,7 +184,11 @@ function dropSnapshotIfSame(){const h=H();if(h.h.length&&h.h[h.h.length-1]===JSO
 function undo(){const h=H();if(!h.h.length)return;h.f.push(JSON.stringify(ctx.items));ctx.items=JSON.parse(h.h.pop());sel.clear();render();save();updUndo()}
 function redo(){const h=H();if(!h.f.length)return;h.h.push(JSON.stringify(ctx.items));ctx.items=JSON.parse(h.f.pop());sel.clear();render();save();updUndo()}
 function updUndo(){if(!ctx)return;const h=H();$('#undoBtn').disabled=!h.h.length;$('#redoBtn').disabled=!h.f.length}
-const byId=id=>ctx.items.find(i=>i.id===id);
+// id lookup: an index per item list, rebuilt only when it turns out stale (lists are mutated in place)
+const idIndex=new WeakMap();
+function reindex(L){const m=new Map();for(let i=0;i<L.length;i++)if(!m.has(L[i].id))m.set(L[i].id,i);idIndex.set(L,m);return m}
+function byId(id){const L=ctx.items;let m=idIndex.get(L)||reindex(L);let i=m.get(id);if(i!==undefined){const it=L[i];if(it&&it.id===id)return it;m=reindex(L);i=m.get(id);return i===undefined?undefined:L[i]}
+  for(let j=0;j<L.length;j++)if(L[j].id===id){reindex(L);return L[j]}return undefined}
 function withItems(list,fn){const o=ctx;ctx={id:'_tmp',items:list};try{return fn()}finally{ctx=o}}
 
 /* ---------- geometry ---------- */
@@ -234,10 +241,11 @@ function clipMaskDefs(list){let d='';for(const f of list){if(f.type==='frame'&&f
       d+=`<mask id="mk${f.id}" maskUnits="userSpaceOnUse" x="-1e7" y="-1e7" width="2e7" height="2e7" style="mask-type:${f.maskType==='luminance'?'luminance':'alpha'}">${body.replace(/ data-id="[^"]*"/g,'')}</mask>`}}
   return d?`<defs>${d}</defs>`:''}
 // draw a list: defs for clips/masks, then each item wrapped in its masks and clipping frames
-function renderItems(list){return clipMaskDefs(list)+order(list).map(it=>{if(it.mask)return'';let h=itemSVG(it);if(!h)return'';
+function renderItems(list){return clipMaskDefs(list)+order(list).map(itemWrapped).join('')}
+function itemWrapped(it){if(it.mask)return'';let h=itemSVG(it);if(!h)return'';
   if(it.maskBy){const m=byId(it.maskBy);if(m&&m.mask)h=`<g mask="url(#mk${m.id})">${h}</g>`}
   if(it.parent)for(const fid of ancestorsClip(it))h=`<g clip-path="url(#fc${fid})">${h}</g>`;
-  return h}).join('')}
+  return h}
 function hasAncestor(it,fid){let p=it.parent,n=0;while(p&&n++<40){if(p===fid)return true;const f=byId(p);if(!f)return false;p=f.parent}return false}
 /* ---------- auto layout ---------- */
 function applyLayouts(){if(!ctx||mode==='jam')return;const frames=ctx.items.filter(f=>f.type==='frame'&&f.layout).sort((a,b)=>a.w*a.h-b.w*b.h);
@@ -397,17 +405,47 @@ function order(list){
   if(mode==='jam')return[...list.filter(i=>i.type==='frame'),...list.filter(i=>i.type!=='connector'&&i.type!=='frame'),...list.filter(i=>i.type==='connector')];
   return[...list.filter(i=>i.type==='frame'),...list.filter(i=>i.type!=='frame')]}
 function sceneSVG(list){return withItems(list,()=>renderItems(list)+labelsSVG(list,1))}
-let rq=0;
-function render(){if(rq)return;rq=requestAnimationFrame(()=>{rq=0;draw()})}
+/* Rendering is incremental: each item is its own <g> in #world, re-parsed only when its markup changes.
+   Big boards draw only what is near the screen. render() = content changed; renderView() = only the camera moved. */
+let rq=0,sceneDirty=true,zoomT=0,drawn=null;
+const CULL_MIN=300;
+function render(){sceneDirty=true;schedule()}
+function renderView(){schedule()}
+function schedule(){if(rq)return;rq=requestAnimationFrame(()=>{rq=0;if(sceneDirty||!covered())draw();else drawView()})}
+function viewRect(m){const z=view.z,w=innerWidth/z,h=innerHeight/z,x=-view.x/z,y=-view.y/z;return{x:x-w*m,y:y-h*m,x2:x+w*(1+m),y2:y+h*(1+m)}}
+function covered(){if(!drawn||drawn.ctx!==ctx)return false;if(!drawn.r)return true;const v=viewRect(0),r=drawn.r;return v.x>=r.x&&v.y>=r.y&&v.x2<=r.x2&&v.y2<=r.y2}
+function nearView(it,r){let b;try{b=bbox(it)}catch(e){return true}if(!b||!isFinite(b.x+b.y+b.w+b.h))return true;
+  const p=Math.max(b.w,b.h)*(it.text!=null||it.runs||it.type==='connector'||it.type==='table'?1:.5)+60;return b.x-p<r.x2&&b.x+b.w+p>r.x&&b.y-p<r.y2&&b.y+b.h+p>r.y}
+const wNodes=new Map();
+function patchWorld(entries){const keep=new Set();for(const e of entries)keep.add(e[0]);
+  for(const [k,v] of wNodes)if(!keep.has(k)){v.el.remove();wNodes.delete(k)}
+  for(const n of [...world.childNodes])if(!n.__dk)n.remove();
+  let ref=world.firstChild;
+  for(const [k,h] of entries){let v=wNodes.get(k);
+    if(!v){const el=document.createElementNS(NS,'g');el.__dk=k;el.innerHTML=h;v={el,h};wNodes.set(k,v)}
+    else if(v.h!==h){const el=document.createElementNS(NS,'g');el.__dk=k;el.innerHTML=h;if(ref===v.el)ref=el;v.el.replaceWith(el);v.el=el;v.h=h}
+    if(v.el===ref)ref=ref.nextSibling;else world.insertBefore(v.el,ref)}}
+function sceneEntries(pre){const L=ctx.items;const cull=mode!=='present'&&L.length>CULL_MIN;const r=cull?viewRect(.6):null;
+  const out=[];const seen=new Set();if(pre)out.push(['~pre',pre]);const defs=clipMaskDefs(L);if(defs)out.push(['~defs',defs]);
+  for(const it of order(L)){if(r&&!nearView(it,r))continue;const h=itemWrapped(it);if(!h)continue;let k=it.id;if(seen.has(k)){let n=2;while(seen.has(k+'#'+n))n++;k+='#'+n}seen.add(k);out.push([k,h])}
+  const lb=labelsSVG(L,view.z);if(lb)out.push(['~labels',lb]);return{out,r}}
+function drawView(){
+  world.setAttribute('transform',`translate(${view.x},${view.y}) scale(${view.z})`);
+  const g=$('#dots');const s=24*view.z;g.setAttribute('width',s);g.setAttribute('height',s);g.setAttribute('patternTransform',`translate(${view.x%s},${view.y%s})`);
+  g.firstElementChild.setAttribute('r',Math.max(.6,Math.min(1.4,1.1*view.z)));
+  grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;
+  drawOverlay();$('#zoomPct').textContent=Math.round(view.z*100)+'%';
+  // zoom changes previews and label sizes: redraw once the zooming settles
+  if(drawn&&drawn.z!==view.z){clearTimeout(zoomT);zoomT=setTimeout(render,160)}}
 function draw(){
-  if(!ctx)return;
+  if(!ctx)return;sceneDirty=false;clearTimeout(zoomT);
   world.setAttribute('transform',`translate(${view.x},${view.y}) scale(${view.z})`);
   const g=$('#dots');const s=24*view.z;g.setAttribute('width',s);g.setAttribute('height',s);g.setAttribute('patternTransform',`translate(${view.x%s},${view.y%s})`);
   g.firstElementChild.setAttribute('r',Math.max(.6,Math.min(1.4,1.1*view.z)));
   grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;$('#gridBtn').classList.toggle('on',S.grid!==false)
   let pre='';
   if(mode==='present')pre=`<rect x="0" y="0" width="${SLIDE.w}" height="${SLIDE.h}" fill="${ctx.bg||'#fff'}" filter="url(#sh2)"/><clipPath id="slideClip"><rect width="${SLIDE.w}" height="${SLIDE.h}"/></clipPath>`;
-  lodZ=view.z;try{world.innerHTML=pre+renderItems(ctx.items)+labelsSVG(ctx.items,view.z)}finally{lodZ=0}
+  lodZ=view.z;try{const sc=sceneEntries(pre);patchWorld(sc.out);drawn={ctx,z:view.z,r:sc.r}}finally{lodZ=0}
   drawOverlay();
   $('#zoomPct').textContent=Math.round(view.z*100)+'%';
   renderProps();renderSides();
@@ -415,7 +453,8 @@ function draw(){
 function drawOverlay(){
   let h='';
   // frame name labels
-  if(mode==='design')for(const f of ctx.items)if(f.type==='frame'&&!framesContaining(f).length){const p=toS(f.x,f.y);const col=f.component||f.instanceOf?'#8a52e0':sel.has(f.id)?'#3b6df0':'#77736b';h+=`<text data-flabel="${f.id}" x="${p.x}" y="${p.y-7}" font-size="12" fill="${col}" style="cursor:default">${f.component?'❖ ':f.instanceOf?'◇ ':''}${esc(f.name||'Frame')}${f.layout?' ⇶':''}</text>`}
+  const allFr=mode==='design'?ctx.items.filter(f=>f.type==='frame'):[];
+  for(const f of allFr){const fb=bbox(f);if(allFr.some(o=>o!==f&&o.id!==f.id&&inside(fb,bbox(o))))continue;const p=toS(f.x,f.y);const col=f.component||f.instanceOf?'#8a52e0':sel.has(f.id)?'#3b6df0':'#77736b';h+=`<text data-flabel="${f.id}" x="${p.x}" y="${p.y-7}" font-size="12" fill="${col}" style="cursor:default">${f.component?'❖ ':f.instanceOf?'◇ ':''}${esc(f.name||'Frame')}${f.layout?' ⇶':''}</text>`}
   const ids=[...sel].filter(byId);
   for(const id of ids){const it=byId(id);
     if(it.type==='connector'){const [p,q]=connEnds(it).map(v=>toS(v.x,v.y));h+=`<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="#3b6df0" stroke-width="2" opacity=".5"/>`;
@@ -542,9 +581,10 @@ let lastLeftKey='',lastRightKey='';
 function renderSides(){
   if(mode==='jam')return;
   // left: layers (design) or slides (present)
-  if(leftOpen){
-    if(mode==='design'){const key=JSON.stringify([ctx.items.map(i=>[i.id,i.type,i.name,i.text,i.x,i.y,i.w,i.h]),[...sel]]);if(key!==lastLeftKey){lastLeftKey=key;$('#left').innerHTML=layersHTML()}}
-    else{const key=JSON.stringify([file.slides.map(s=>s.id),file.cur,ctx.items,ctx.bg]);if(key!==lastLeftKey){lastLeftKey=key;$('#left').innerHTML=slidesHTML()}}
+  // the layer list and slide thumbnails catch up when a drag ends
+  if(leftOpen&&!(act&&act.kind!=='pan')){
+    if(mode==='design'){const key=JSON.stringify([ctx.items.map(i=>[i.id,i.type,i.name,i.text,i.x,i.y,i.w,i.h]),[...sel]]);if(key!==lastLeftKey){lastLeftKey=key;slidesPanelOf=null;$('#left').innerHTML=layersHTML()}}
+    else{const key=JSON.stringify([file.slides.map(s=>s.id),file.cur,ctx.items,ctx.bg]);if(key!==lastLeftKey){lastLeftKey=key;updateSlidesPanel()}}
   }
   if(rightOpen&&!($('#right').contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))){const its=[...sel].map(byId).filter(Boolean);const key=JSON.stringify([its,ctx.bg,mode]);if(key!==lastRightKey){lastRightKey=key;$('#right').innerHTML=inspectorHTML(its)}}
 }
@@ -553,17 +593,26 @@ const layerName=i=>i.name||(i.text?String(i.text).split('\n')[0].slice(0,40):({t
 function layersHTML(){
   const L=ctx.items;const parent=new Map();
   const frames=L.filter(i=>i.type==='frame');
-  for(const i of L){if(i.type==='connector')continue;const b=bbox(i);let best=null;for(const f of frames){if(f.id===i.id)continue;const fb=bbox(f);if(inside(b,fb)&&(!best||fb.w*fb.h<bbox(best).w*bbox(best).h))best=f}if(best)parent.set(i.id,best.id)}
+  const fbs=frames.map(f=>[f,bbox(f)]).sort((a,b)=>a[1].w*a[1].h-b[1].w*b[1].h);
+  for(const i of L){if(i.type==='connector')continue;const b=bbox(i);for(const [f,fb] of fbs){if(f.id!==i.id&&inside(b,fb)){parent.set(i.id,f.id);break}}}
   for(const f of frames)if(f.layout&&f.kids)for(const id of f.kids)parent.set(id,f.id);
-  const kids=id=>{const p=id&&byId(id);if(p&&p.layout&&p.kids)return p.kids.map(byId).filter(Boolean);return order(L).filter(i=>parent.get(i.id)===id).reverse()};
+  const groups=new Map();for(const i of order(L)){const k=parent.get(i.id);let a=groups.get(k);if(!a)groups.set(k,a=[]);a.push(i)}
+  const kids=id=>{const p=id&&byId(id);if(p&&p.layout&&p.kids)return p.kids.map(byId).filter(Boolean);return(groups.get(id)||[]).slice().reverse()};
   let h='<div class="sec"><h5>Layers</h5>';
   const walk=(list,d)=>{for(const i of list){h+=`<div class="layer ${sel.has(i.id)?'on':''}" data-layer="${i.id}" style="--d:${d}${i.component||i.instanceOf?';color:#8a52e0':''}"><svg viewBox="0 0 24 24">${LICON[i.component||i.instanceOf?'component':i.type]||''}</svg><span>${esc(layerName(i))}</span></div>`;if(i.type==='frame')walk(kids(i.id),d+1)}};
   walk(kids(undefined),0);
   if(!L.length)h+='<div class="empty">Nothing here yet. Press F and drag to draw a frame, then add shapes, text and images inside it.</div>';
   return h+'</div>'}
+// only the current slide can change while it is open, so only its thumbnail is redrawn
+let slidesPanelOf=null;
+const slideThumbInner=s=>`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`;
+function updateSlidesPanel(){const L=$('#left');const els=[...L.querySelectorAll('[data-slide]')];
+  if(slidesPanelOf!==file||els.length!==file.slides.length||els.some((el,i)=>el.dataset.sid!==file.slides[i].id)){L.innerHTML=slidesHTML();slidesPanelOf=file;return}
+  els.forEach((el,i)=>el.classList.toggle('on',i===file.cur));const s=file.slides[file.cur];const svg=els[file.cur]&&els[file.cur].querySelector('svg');
+  if(svg){const h=slideThumbInner(s);if(svg.__h!==h){svg.innerHTML=h;svg.__h=h}}}
 function slidesHTML(){
   let h=`<div class="sec"><h5>Slides <span><button data-sact="add" title="New slide"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span></h5>`;
-  file.slides.forEach((s,i)=>{h+=`<div class="slide ${i===file.cur?'on':''}" data-slide="${i}"><span class="n">${i+1}</span><svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}"><rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}</svg></div>`});
+  file.slides.forEach((s,i)=>{h+=`<div class="slide ${i===file.cur?'on':''}" data-slide="${i}" data-sid="${esc(s.id)}"><span class="n">${i+1}</span><svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}">${slideThumbInner(s)}</svg></div>`});
   h+=`</div><div class="btnrow"><button data-sact="up" title="Move slide up">↑</button><button data-sact="down" title="Move slide down">↓</button><button data-sact="dup" title="Duplicate slide">Duplicate</button><button data-sact="del" title="Delete slide">Delete</button></div>`;
   return h}
 $('#left').addEventListener('click',e=>{
@@ -795,11 +844,11 @@ stage.addEventListener('pointermove',e=>{
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(pinch&&ptrs.size>=2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y),cx=(a.x+b.x)/2,cy=(a.y+b.y)/2;
     const z=clampZ(pinch.view.z*d/pinch.d);const wx=(pinch.cx-pinch.view.x)/pinch.view.z,wy=(pinch.cy-pinch.view.y)/pinch.view.z;
-    view={x:cx-wx*z,y:cy-wy*z,z};render();return}
+    view={x:cx-wx*z,y:cy-wy*z,z};renderView();placeEditor();return}
   if(!act)return;
   const w=toW(e.clientX,e.clientY);
   switch(act.kind){
-    case'pan':{const dx=e.clientX-act.sx,dy=e.clientY-act.sy;if(Math.abs(dx)+Math.abs(dy)>4)act.tap=false;view={...view,x:act.v.x+dx,y:act.v.y+dy};render();break}
+    case'pan':{const dx=e.clientX-act.sx,dy=e.clientY-act.sy;if(Math.abs(dx)+Math.abs(dy)>4)act.tap=false;view={...view,x:act.v.x+dx,y:act.v.y+dy};renderView();placeEditor();break}
     case'move':{let dx=w.x-act.w0.x,dy=w.y-act.w0.y;if(!act.moved&&Math.hypot(dx,dy)*view.z<3)break;if(!act.moved){act.moved=true;H().h.push(act.snap);H().f=[];updUndo()}
       guides=[];
       if(act.targets&&!e.altKey){const b=act.bb;const sx=snap1([b.x+dx,b.x+b.w/2+dx,b.x+b.w+dx],act.targets.xs);if(sx){dx+=sx.d;guides.push({x:sx.t})}const sy=snap1([b.y+dy,b.y+b.h/2+dy,b.y+b.h+dy],act.targets.ys);if(sy){dy+=sy.d;guides.push({y:sy.t})}}
@@ -831,10 +880,10 @@ stage.addEventListener('pointermove',e=>{
 let frameCount=0;
 function endPtr(e){
   if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
-  if(pinch){if(ptrs.size<2){pinch=null;save()}if(ptrs.size===1){const [p]=[...ptrs.values()];act={kind:'pan',sx:p.x,sy:p.y,v:{...view}}}else act=null;return}
+  if(pinch){if(ptrs.size<2){pinch=null;saveView()}if(ptrs.size===1){const [p]=[...ptrs.values()];act={kind:'pan',sx:p.x,sy:p.y,v:{...view}}}else act=null;return}
   if(!act)return;const a=act;act=null;stage.classList.remove('panning');guides=[];
   switch(a.kind){
-    case'pan':if(a.tap&&a.clearSel){sel.clear()}save();break;
+    case'pan':saveView();if(a.tap&&a.clearSel&&sel.size){sel.clear();break}renderView();return;
     case'move':if(a.moved){const mv=[...sel].map(byId).filter(Boolean);for(const it of mv){if(it.parent){const p=byId(it.parent);if(p&&!sel.has(p.id)){const b=bbox(it),f=bbox(p);if(b.x>f.x+f.w||b.x+b.w<f.x||b.y>f.y+f.h||b.y+b.h<f.y)delete it.parent}}}relayoutMembership(mv);save()}else if(!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&sel.size>1){const it=hitItem(e);if(it)sel=new Set([it.id])}break;
     case'resize':case'connEnd':save();break;
     case'marq':marq=null;break;
@@ -877,10 +926,10 @@ stage.addEventListener('dblclick',e=>{const it=hitItem(e);const tgt=document.ele
   if((!it||it.type==='frame')&&tool==='select'&&mode==='jam'){const w=toW(e.clientX,e.clientY);snapshot();const s={id:uid(),type:'sticky',x:w.x-100,y:w.y-100,w:200,h:200,fill:lastFill.sticky,text:''};ctx.items.push(s);sel=new Set([s.id]);startEdit(s);save()}});
 function hoverCursor(e){if(tool!=='select'||space)return;stage.style.cursor=(e.target.dataset&&e.target.dataset.handle)?'':hitItem(e)?'move':'default'}
 const clampZ=z=>Math.max(.03,Math.min(8,z));
-function zoomAt(z,cx,cy){z=clampZ(z);const w=toW(cx,cy);view={x:cx-w.x*z,y:cy-w.y*z,z};render();placeEditor();save()}
+function zoomAt(z,cx,cy){z=clampZ(z);const w=toW(cx,cy);view={x:cx-w.x*z,y:cy-w.y*z,z};renderView();placeEditor();saveView()}
 stage.addEventListener('wheel',e=>{e.preventDefault();
   if(e.ctrlKey||e.metaKey){zoomAt(view.z*Math.exp(-e.deltaY*(e.deltaMode?0.05:0.01)),e.clientX,e.clientY)}
-  else{view={...view,x:view.x-e.deltaX,y:view.y-e.deltaY};render();placeEditor();save()}},{passive:false});
+  else{view={...view,x:view.x-e.deltaX,y:view.y-e.deltaY};renderView();placeEditor();saveView()}},{passive:false});
 let gz=1;stage.addEventListener('gesturestart',e=>{e.preventDefault();gz=view.z});stage.addEventListener('gesturechange',e=>{e.preventDefault();zoomAt(gz*e.scale,e.clientX,e.clientY)});
 document.addEventListener('gesturestart',e=>e.preventDefault());
 
@@ -996,12 +1045,33 @@ function renameFolder(id){const f=folderById(id);const n=prompt('Folder name',f.
 
 // thumbnails (cached by last edit time)
 const thumbCache=new Map();
-function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return thumbCache.get(key);
-  const m=mode;mode=f.kind;let out='';noAssets=true;zFile=f;
-  try{if(f.kind==='present'){const s=f.slides[0];out=`<svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}" preserveAspectRatio="xMidYMid meet"><rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}</svg>`}
-    else{const its=f.items;const r=withItems(its,()=>union(its));if(r){const pad=Math.max(r.w,r.h)*.06+10;out=`<svg viewBox="${r.x-pad} ${r.y-pad} ${r.w+pad*2} ${r.h+pad*2}" preserveAspectRatio="xMidYMid meet">${sceneSVG(its)}</svg>`}}}
-  finally{mode=m;noAssets=false;zFile=null}
-  thumbCache.set(key,out);return out}
+// Home card previews: each board is drawn once into a small picture (kept in IndexedDB as 'bthumb:<id>'),
+// so Home shows plain <img>s instead of thousands of live SVG nodes per card.
+const TH_W=640,TH_H=400;let thumbCss=null;const thumbQ=[],thumbQd=new Set();let thumbBusy=false;
+function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return`<img src="${thumbCache.get(key)}" alt="" draggable="false">`;
+  if(!thumbQd.has(f.id)){thumbQd.add(f.id);thumbQ.push(f)}if(!thumbBusy)setTimeout(thumbWork,0);
+  return`<img data-thumb="${f.id}" alt="" draggable="false" style="visibility:hidden">`}
+function boardSVG(f){const m=mode;mode=f.kind;noAssets=true;zFile=f;
+  try{let vb=null,body='';if(f.kind==='present'){const s=f.slides[0];vb={x:0,y:0,w:SLIDE.w,h:SLIDE.h};body=`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`}
+    else{const its=f.items;const r=withItems(its,()=>union(its));if(r){const pad=Math.max(r.w,r.h)*.06+10;vb={x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2};body=sceneSVG(its)}}
+    if(!vb)return null;if(thumbCss==null)thumbCss=exportCss();const sc=Math.min(TH_W/vb.w,TH_H/vb.h);const W=Math.max(1,Math.round(vb.w*sc)),H=Math.max(1,Math.round(vb.h*sc));
+    return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
+  finally{mode=m;noAssets=false;zFile=null}}
+async function makeBoardThumb(f){const key=f.id+':'+f.updated;
+  const rec=await DB.get('bthumb:'+f.id).catch(()=>null);if(rec&&rec.u===f.updated&&rec.b)return URL.createObjectURL(rec.b);
+  const d=boardSVG(f);if(!d)return'';const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
+  const c=document.createElement('canvas');c.width=d.W;c.height=d.H;c.getContext('2d').drawImage(im,0,0,d.W,d.H);
+  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(f.id+':'+f.updated===key)DB.batch([['bthumb:'+f.id,{u:f.updated,b}]]).catch(()=>{});return URL.createObjectURL(b)}
+async function thumbWork(){if(thumbBusy)return;thumbBusy=true;
+  try{while(thumbQ.length){// cards on screen first
+      let i=thumbQ.findIndex(f=>{const el=document.querySelector(`img[data-thumb="${f.id}"]`);if(!el)return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});if(i<0)i=0;
+      const f=thumbQ.splice(i,1)[0];thumbQd.delete(f.id);if(!S.files.includes(f))continue;const key=f.id+':'+f.updated;if(thumbCache.has(key))continue;
+      let u='';try{u=await makeBoardThumb(f)}catch(e){console.warn('preview',f.name,e)}
+      for(const k of [...thumbCache.keys()])if(k.startsWith(f.id+':')){const o=thumbCache.get(k);if(o)URL.revokeObjectURL(o);thumbCache.delete(k)}
+      thumbCache.set(key,u);
+      for(const el of document.querySelectorAll(`img[data-thumb="${f.id}"]`)){if(u){el.src=u;el.style.visibility=''}el.removeAttribute('data-thumb')}
+      await new Promise(r=>setTimeout(r,0))}}
+  finally{thumbBusy=false}}
 function ago(t){const s=(Date.now()-t)/1000;if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';if(s<86400*7)return Math.floor(s/86400)+' d ago';return new Date(t).toLocaleDateString()}
 function renderHome(){
   // sidebar
