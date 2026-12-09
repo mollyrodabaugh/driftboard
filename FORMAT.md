@@ -60,7 +60,8 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 ## Fonts (1.7)
 
 - `font`: any font family name, e.g. `"Inter"`, `"Caveat"`, `"Roboto Mono"` (or the presets `''` sans, `'serif'`, `'mono'`). Fonts installed on the computer are used directly; other families are loaded from Google Fonts when online (most Figma fonts are there), otherwise a system sans is used.
-- `weight`: 100–900 (400 regular, 700 bold). `bold:true` still works and means 700.
+- `weight`: 1–1000, any value (e.g. 317 or 417 for variable fonts; 400 regular, 700 bold). `bold:true` still works and means 700.
+- `axes` (1.9.1): variable font axes, e.g. `{wdth:66.5, GRAD:-20, opsz:24}` → CSS `font-variation-settings`. Also per run. For Google Fonts the app loads every axis the family has (full ranges, italic too), so any value works.
 - `italic:true`.
 - Typography (1.7.1) on text, sticky, shapes: `lh` line height in px or `'normal'` (the font's own metrics, like Figma Auto; 1.7.2), or `lhp` (≤4 = multiplier, otherwise percent, e.g. 150); `ls` letter spacing px; `case:'upper'|'lower'|'title'`; `ps` paragraph spacing px (between lines separated by \n, plain text only); `valign:'top'|'middle'|'bottom'` also on plain text; `autosize:'width'` (no wrapping), `'height'` (box grows with text) or `'none'` (fixed box). Plain text is never clipped to its box; `overflow:'hidden'|'visible'` overrides on any item. Fixed-size text (`autosize:'none'` or `'width'`) keeps its h.
 - Lists (1.7.3): `lines:[{list:'bullet'|'number', indent:0..n} | null, …]`, one entry per \n-separated line (works with runs). Hanging indent of 1.5em per level; numbers count up within consecutive numbered lines at the same level (nested lines don't reset them; a plain line does).
@@ -85,11 +86,11 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - Jam sections draw their own `stroke`/`sw`/`dash` (and `r`) when set; otherwise the default soft border.
 - `nowrap:true` on text and shapes with text: never soft-wrap; box w and alignment are kept and the text overflows visibly (centred text overflows both sides).
 - Refitting h on a rotated item (autosize height, web font loaded) keeps its centre fixed.
-- Custom font families render with `font-optical-sizing:none` (static default instance, like Figma).
+- Custom font families render with `font-optical-sizing:none` (static default instance, like Figma), except items that have `axes`, which use `font-optical-sizing:auto` (set `opsz` in `axes` to pin it).
 
 ## Re-importing
 
-When an imported board has the same `id` as one already in the library, it **replaces** it in the same folder, provided the board hasn't been edited in Driftboard since it was imported (the app stores `importHash`). An edited board is kept and the new version is added as "<name> (re-imported)". Images that nothing uses any more are removed after the import. Import a folder creates folders from the subfolder names only for boards that don't name a valid `folder`, and removes any folder it made that ends up empty.
+When an imported board has the same `id` as one already in the library, it **replaces** it in the same folder, provided the board hasn't been edited in Driftboard since it was imported (the app stores `importHash`). An edited board is kept and the new version is added as "<name> (re-imported)". Images that nothing uses any more are removed after the import. Import a folder creates folders from the subfolder names only for boards that don't name a valid `folder`, and removes any folder it made that ends up empty. With Import a folder (1.9.1), a replaced board moves to the folder this import puts it in; a single-file import keeps the existing board's folder.
 
 ## Images and size
 

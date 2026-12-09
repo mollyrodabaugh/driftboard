@@ -269,7 +269,7 @@ const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:2
 function typoCSS(it){let c='';if(it.lh==='normal')c+='line-height:normal;';else if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
   if(it.ls)c+=`letter-spacing:${+it.ls}px;`;const tt={upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case];if(tt)c+=`text-transform:${tt};`;
   if(it.autosize==='width'||it.nowrap)c+='white-space:pre;';if(it.nowrap)c+=`overflow:visible;align-items:${{left:'flex-start',right:'flex-end',center:'center'}[it.align]||(it.type==='text'?'flex-start':'center')};`;
-  if(it.font&&!FONTS[it.font])c+='font-optical-sizing:none;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
+  if(it.font&&!FONTS[it.font])c+=it.axes?'font-optical-sizing:auto;':'font-optical-sizing:none;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
 // one HTML string per \n-separated line (keeps rich-text runs)
 function lineHTMLs(it){if(it.runs&&it.runs.length){const out=[[]];for(const r of it.runs){const parts=String(r.text??'').split('\n');parts.forEach((t,i)=>{if(i)out.push([]);if(t)out[out.length-1].push({...r,text:t})})}return out.map(seg=>seg.length?runsHTML(seg):'')}
   return String(it.text??'').split('\n').map(esc)}
@@ -295,14 +295,30 @@ let localFonts=null;const fontRequested=new Set();
 const fontStack=f=>!f?'':FONTS[f]||`'${String(f).replace(/["'\\<>;]/g,'')}',-apple-system,'Segoe UI',Roboto,sans-serif`;
 const weightOf=t=>+t.weight||(t.bold?700:0);
 // family + weight + italic as CSS
-function fontCSS(t){const w=weightOf(t);if(t.font)ensureFont(t.font);return(t.font?`font-family:${fontStack(t.font)};`:'')+(w?`font-weight:${w};`:t.bold===false?'font-weight:400;':'')}
+function fontCSS(t){const w=weightOf(t);if(t.font)ensureFont(t.font);return(t.font?`font-family:${fontStack(t.font)};`:'')+(w?`font-weight:${w};`:t.bold===false?'font-weight:400;':'')+axesCSS(t.axes)}
 // fonts not installed on this computer are fetched once from Google Fonts (when online)
+// Google Fonts axes for a family, read from the google/fonts repo (cached). Used to request every variable axis,
+// otherwise css2 pins unrequested axes (wdth, opsz, …) to their defaults.
+async function gfAxes(f){const key='gfx:'+f;try{const c=localStorage.getItem(key);if(c)return JSON.parse(c)}catch(e){}
+  const slug=f.toLowerCase().replace(/[^a-z0-9]/g,'');let info=null;
+  for(const lic of['ofl','apache','ufl']){try{const r=await fetch(`https://raw.githubusercontent.com/google/fonts/main/${lic}/${slug}/METADATA.pb`);if(!r.ok)continue;const t=await r.text();
+      const axes=[...t.matchAll(/axes\s*\{\s*tag:\s*"([A-Za-z]{4})"\s*min_value:\s*(-?[\d.]+)\s*max_value:\s*(-?[\d.]+)/g)].map(m=>({tag:m[1],min:+m[2],max:+m[3]}));
+      info={axes,italic:/style:\s*"italic"/.test(t)};break}catch(e){}}
+  try{localStorage.setItem(key,JSON.stringify(info||{axes:[],italic:true,none:true}))}catch(e){}return info}
+function gfUrl(f,info){const fam=encodeURIComponent(f).replace(/%20/g,'+');
+  if(!info||!info.axes||!info.axes.length)return null;
+  const ax=[...info.axes].sort((a,b)=>{const la=a.tag===a.tag.toLowerCase(),lb=b.tag===b.tag.toLowerCase();if(la!==lb)return la?-1:1;return a.tag<b.tag?-1:a.tag>b.tag?1:0});
+  const rng=ax.map(a=>a.min===a.max?String(a.min):`${a.min}..${a.max}`).join(',');const tags=ax.map(a=>a.tag).join(',');
+  return`https://fonts.googleapis.com/css2?family=${fam}:${info.italic?'ital,':''}${tags}@${info.italic?`0,${rng};1,${rng}`:rng}&display=swap`}
 function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))return;fontRequested.add(f);
-  const go=()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return;
-    const l=document.createElement('link');l.rel='stylesheet';l.href='https://fonts.googleapis.com/css2?family='+encodeURIComponent(f).replace(/%20/g,'+')+':ital,wght@0,100..900;1,100..900&display=swap';
-    l.onerror=()=>{const l2=document.createElement('link');l2.rel='stylesheet';l2.href='https://fonts.googleapis.com/css2?family='+encodeURIComponent(f).replace(/%20/g,'+')+'&display=swap';document.head.appendChild(l2)};
+  const fam=encodeURIComponent(f).replace(/%20/g,'+');
+  const add=(urls)=>{const u=urls.shift();if(!u)return;const l=document.createElement('link');l.rel='stylesheet';l.href=u;l.onerror=()=>{l.remove();add(urls)};
     l.onload=()=>document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()});document.head.appendChild(l)};
+  const go=async()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return;let full=null;try{full=gfUrl(f,await gfAxes(f))}catch(e){}
+    add([full,`https://fonts.googleapis.com/css2?family=${fam}:ital,wght@0,100..900;1,100..900&display=swap`,`https://fonts.googleapis.com/css2?family=${fam}&display=swap`].filter(Boolean))};
   setTimeout(go,0)}
+// font-variation-settings from axes:{wdth:66.5,…}
+function axesCSS(a){if(!a||typeof a!=='object')return'';const p=Object.entries(a).filter(([k,v])=>/^[A-Za-z]{4}$/.test(k)&&isFinite(+v)).map(([k,v])=>`'${k}' ${+v}`);return p.length?`font-variation-settings:${p.join(',')};`:''}
 async function loadLocalFonts(){if(localFonts)return localFonts;localFonts=new Set();try{if(window.queryLocalFonts){const fs=await queryLocalFonts();fs.forEach(x=>localFonts.add(x.family))}}catch(e){}localFonts.list=[...localFonts].sort((a,b)=>a.localeCompare(b));localFonts.lower=new Set(localFonts.list.map(x=>x.toLowerCase()));localFonts.has=x=>localFonts.lower.has(String(x).toLowerCase());return localFonts}
 function refitTexts(){if(!ctx)return;let ch=false;for(const i of ctx.items)if(i.type==='text'&&i.font&&(!i.autosize||i.autosize==='height')){const h=i.h;fitText(i);if(i.h!==h)ch=true}if(ch)render()}
 function usedFonts(){const set=new Set();const add=t=>{if(t&&t.font&&!FONTS[t.font])set.add(t.font)};for(const f of S.files)for(const list of itemLists(f))for(const i of list){add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set].sort((a,b)=>a.localeCompare(b))}
@@ -321,7 +337,7 @@ async function fontPicker(anchor,cur,done){await loadLocalFonts();let pk=$('#fon
 function setFont(its,f){snapshot();its.forEach(i=>{i.font=f;if(i.runs)i.runs.forEach(r=>delete r.font);if(i.type==='text')fitText(i)});if(f)ensureFont(f);save();render()}
 function setWeight(its,w){snapshot();its.forEach(i=>{i.weight=+w;i.bold=+w>=600;if(i.runs)i.runs.forEach(r=>{delete r.weight;delete r.bold});if(i.type==='text')fitText(i)});save();render()}
 const fontLabel=f=>!f?'Sans':f==='serif'?'Serif':f==='mono'?'Mono':f;
-function runsHTML(runs){return runs.map(r=>{let st='';if(r.weight)st+=`font-weight:${+r.weight};`;else if(r.bold)st+='font-weight:700;';else if(r.bold===false)st+='font-weight:400;';if(r.font)ensureFont(r.font);if(r.italic)st+='font-style:italic;';const dec=[r.underline&&'underline',r.strike&&'line-through'].filter(Boolean).join(' ');if(dec)st+=`text-decoration:${dec};`;if(r.ink)st+=`color:${r.ink};`;if(r.fs)st+=`font-size:${+r.fs}px;`;if(r.font)st+=`font-family:${esc(fontStack(r.font))};`;const t=esc(r.text);return r.link?`<a href="${esc(safeUrl(r.link))}" style="color:inherit;${st}">${t}</a>`:`<span style="${st}">${t}</span>`}).join('')}
+function runsHTML(runs){return runs.map(r=>{let st='';if(r.weight)st+=`font-weight:${+r.weight};`;else if(r.bold)st+='font-weight:700;';else if(r.bold===false)st+='font-weight:400;';if(r.font)ensureFont(r.font);if(r.axes)st+=axesCSS(r.axes);if(r.italic)st+='font-style:italic;';const dec=[r.underline&&'underline',r.strike&&'line-through'].filter(Boolean).join(' ');if(dec)st+=`text-decoration:${dec};`;if(r.ink)st+=`color:${r.ink};`;if(r.fs)st+=`font-size:${+r.fs}px;`;if(r.font)st+=`font-family:${esc(fontStack(r.font))};`;const t=esc(r.text);return r.link?`<a href="${esc(safeUrl(r.link))}" style="color:inherit;${st}">${t}</a>`:`<span style="${st}">${t}</span>`}).join('')}
 function dashAttr(it,sw){if(!it.dash)return'';return`stroke-dasharray="${Array.isArray(it.dash)?it.dash.join(' '):`${sw*3} ${sw*2}`}"`}
 function strokeAttr(it,def){const s=it.stroke===undefined?def:it.stroke;if(!s||s==='none')return'';const sw=it.sw??2;return`stroke="${s}" stroke-width="${sw}" ${dashAttr(it,sw)}`}
 const fillOf=(it,def)=>it.fill&&typeof it.fill==='object'?`url(#gr${it.id})`:(it.fill||def);
@@ -1466,7 +1482,7 @@ async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total
         st.missing+=r.missing;st.stored-=r.missing;
         if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder)b.folder=getDirFolder();
         if(!b.id)b.id=uid();b.importHash=contentHash(b);
-        if(replaceAt>=0){b.folder=ex.folder;S.files[replaceAt]=b;dirtyIds.add(b.id);histMap.delete(b.id);(ex.slides||[]).forEach(sl=>histMap.delete(sl.id));if(file===ex)st.reopen=b.id;st.replaced++}
+        if(replaceAt>=0){if(!B.dirParts.length)b.folder=ex.folder;S.files[replaceAt]=b;dirtyIds.add(b.id);histMap.delete(b.id);(ex.slides||[]).forEach(sl=>histMap.delete(sl.id));if(file===ex)st.reopen=b.id;st.replaced++}
         else{S.files.push(b);st.n++}lastId=b.id}
       await persist();if(S.active==='home')renderHome()}catch(err){st.bad++;badNames.push(B.f.name.split('/').pop());console.warn('import failed',B.f.name,err)}}
   st.i=boards.length;
