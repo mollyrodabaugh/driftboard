@@ -55,6 +55,7 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `runs`: rich text on text, sticky, shapes and table cells: `[{text, bold, italic, underline, strike, ink, fs, font, link}]`. Their joined text should equal `text` (if `text` is missing it's filled from the runs). Editing the text in the app turns it back into plain text.
 - `g`: a group id. Items sharing the same `g` select and move together. There is no group item.
 - `locked: true`: can't be selected or moved until unlocked.
+- `hidden: true` (1.9): not drawn or exported, and skipped by marquee and Select all. Right-click the canvas → Show hidden items brings them back.
 
 ## Fonts (1.7)
 

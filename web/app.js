@@ -242,7 +242,7 @@ function clipMaskDefs(list){let d='';for(const f of list){if(f.type==='frame'&&f
   return d?`<defs>${d}</defs>`:''}
 // draw a list: defs for clips/masks, then each item wrapped in its masks and clipping frames
 function renderItems(list){return clipMaskDefs(list)+order(list).map(itemWrapped).join('')}
-function itemWrapped(it){if(it.mask)return'';let h=itemSVG(it);if(!h)return'';
+function itemWrapped(it){if(it.mask||it.hidden)return'';let h=itemSVG(it);if(!h)return'';
   if(it.maskBy){const m=byId(it.maskBy);if(m&&m.mask)h=`<g mask="url(#mk${m.id})">${h}</g>`}
   if(it.parent)for(const fid of ancestorsClip(it))h=`<g clip-path="url(#fc${fid})">${h}</g>`;
   return h}
@@ -401,7 +401,7 @@ function itemSVG0(it){
 }
 function sectionLabel(it,z){const fs=Math.min(48,Math.max(12,15/z));const nm=it.name||'Section';const lw=Math.min(Math.max(it.w,fs*3),nm.length*fs*.58+fs*1.6),lh=fs*1.9;const ink=SECTION_INK[it.fill]||'#5b574f';const max=Math.max(1,Math.floor((lw-fs*1.6)/(fs*.58)));
   return`<g data-id="${it.id}" style="cursor:move"><rect data-flabel="${it.id}" x="${it.x}" y="${it.y-lh-6/z}" width="${lw}" height="${lh}" rx="${lh/2}" fill="${it.fill||'#EFEDE8'}" stroke="${ink}" stroke-opacity=".35" stroke-width="${1.2/z}"/><text data-flabel="${it.id}" x="${it.x+fs*.8}" y="${it.y-6/z-lh/2+fs*.36}" font-size="${fs}" font-weight="600" fill="${ink}" font-family="-apple-system,Segoe UI,Roboto,sans-serif">${esc(nm.length>max?nm.slice(0,Math.max(1,max-1))+'…':nm)}</text></g>`}
-const labelsSVG=(list,z)=>mode==='jam'?list.filter(i=>i.type==='frame').map(i=>sectionLabel(i,z)).join(''):'';
+const labelsSVG=(list,z)=>mode==='jam'?list.filter(i=>i.type==='frame'&&!i.hidden).map(i=>sectionLabel(i,z)).join(''):'';
 function order(list){
   const zf=zFile||file;if(mode!=='jam'&&zf&&zf.zorder==='list')return list.slice();
   if(mode==='jam')return[...list.filter(i=>i.type==='frame'),...list.filter(i=>i.type!=='connector'&&i.type!=='frame'),...list.filter(i=>i.type==='connector')];
@@ -601,7 +601,7 @@ function layersHTML(){
   const groups=new Map();for(const i of order(L)){const k=parent.get(i.id);let a=groups.get(k);if(!a)groups.set(k,a=[]);a.push(i)}
   const kids=id=>{const p=id&&byId(id);if(p&&p.layout&&p.kids)return p.kids.map(byId).filter(Boolean);return(groups.get(id)||[]).slice().reverse()};
   let h='<div class="sec"><h5>Layers</h5>';
-  const walk=(list,d)=>{for(const i of list){h+=`<div class="layer ${sel.has(i.id)?'on':''}" data-layer="${i.id}" style="--d:${d}${i.component||i.instanceOf?';color:#8a52e0':''}"><svg viewBox="0 0 24 24">${LICON[i.component||i.instanceOf?'component':i.type]||''}</svg><span>${esc(layerName(i))}</span></div>`;if(i.type==='frame')walk(kids(i.id),d+1)}};
+  const walk=(list,d)=>{for(const i of list){h+=`<div class="layer ${sel.has(i.id)?'on':''}${i.hidden?' hid':''}" data-layer="${i.id}" style="--d:${d}${i.component||i.instanceOf?';color:#8a52e0':''}"><svg viewBox="0 0 24 24">${LICON[i.component||i.instanceOf?'component':i.type]||''}</svg><span>${esc(layerName(i))}</span></div>`;if(i.type==='frame')walk(kids(i.id),d+1)}};
   walk(kids(undefined),0);
   if(!L.length)h+='<div class="empty">Nothing here yet. Press F and drag to draw a frame, then add shapes, text and images inside it.</div>';
   return h+'</div>'}
@@ -810,6 +810,7 @@ stage.addEventListener('pointerdown',e=>{
   if(ptrs.size>2)return;
   const w=toW(e.clientX,e.clientY);
   const isTouch=e.pointerType==='touch';
+  clearTimeout(lpT);if(isTouch&&tool==='select'&&ptrs.size===1&&e.button!==2){const sx=e.clientX,sy=e.clientY,pid=e.pointerId,tg=e.target;lpT=setTimeout(()=>{const p=ptrs.get(pid);if(!p||ptrs.size!==1||Math.hypot(p.x-sx,p.y-sy)>10||(act&&act.moved)||pinch)return;act=null;marq=null;ptrs.delete(pid);lpAt=Date.now();openCanvasMenu(sx,sy,{target:tg})},550)}
   if(e.button===1||space||tool==='hand'){act={kind:'pan',sx:e.clientX,sy:e.clientY,v:{...view}};stage.classList.add('panning');return}
   if(e.button===2)return;
   const hd=e.target.dataset&&e.target.dataset.handle;
@@ -840,7 +841,6 @@ stage.addEventListener('pointerdown',e=>{
   if(tool==='connector'){const it=itemAtWorld(w);const useIt=it&&it.type!=='frame'?it:null;draft={type:'connector',from:useIt?{id:useIt.id}:{x:w.x,y:w.y},p:useIt?center({id:useIt.id}):w,q:w,hover:null};act={kind:'conn'};render();return}
   draft={type:tool,x:w.x,y:w.y,w:0,h:0,x0:w.x,y0:w.y};act={kind:'create'};render();
 });
-stage.addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId)){hoverCursor(e);return}
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -870,7 +870,7 @@ stage.addEventListener('pointermove',e=>{
       render();break}
     case'connEnd':{const t=itemAtWorld(w);act.c[act.end]=t&&t.type!=='frame'?{id:t.id}:{x:w.x,y:w.y};if(t&&act.c[act.end==='from'?'to':'from'].id===t.id)act.c[act.end]={x:w.x,y:w.y};render();break}
     case'marq':{marq.x1=w.x;marq.y1=w.y;const r={x:Math.min(marq.x0,marq.x1),y:Math.min(marq.y0,marq.y1),x2:Math.max(marq.x0,marq.x1),y2:Math.max(marq.y0,marq.y1)};
-      sel=new Set(act.base);for(const it of ctx.items){const b=bbox(it);if(it.type==='frame'){if(b.x>=r.x&&b.y>=r.y&&b.x+b.w<=r.x2&&b.y+b.h<=r.y2)sel.add(it.id);continue}if(!it.locked&&b.x<r.x2&&b.x+b.w>r.x&&b.y<r.y2&&b.y+b.h>r.y)sel.add(it.id)}sel=expandGroups(sel);render();break}
+      sel=new Set(act.base);for(const it of ctx.items){if(it.hidden)continue;const b=bbox(it);if(it.type==='frame'){if(b.x>=r.x&&b.y>=r.y&&b.x+b.w<=r.x2&&b.y+b.h<=r.y2)sel.add(it.id);continue}if(!it.locked&&b.x<r.x2&&b.x+b.w>r.x&&b.y<r.y2&&b.y+b.h>r.y)sel.add(it.id)}sel=expandGroups(sel);render();break}
     case'washi':{let x=w.x,y=w.y;if(e.shiftKey){const dx=x-draft.pts[0],dy=y-draft.pts[1];const a=Math.round(Math.atan2(dy,dx)/(Math.PI/12))*(Math.PI/12),l=Math.hypot(dx,dy);x=draft.pts[0]+Math.cos(a)*l;y=draft.pts[1]+Math.sin(a)*l}draft.pts[2]=x;draft.pts[3]=y;render();break}
     case'erase':{eraseAt(e.clientX,e.clientY);break}
     case'pen':{const p=draft.pts;const lx=p[p.length-2],ly=p[p.length-1];if(Math.hypot(w.x-lx,w.y-ly)*view.z>2){p.push(w.x,w.y);render()}break}
@@ -881,6 +881,7 @@ stage.addEventListener('pointermove',e=>{
 });
 let frameCount=0;
 function endPtr(e){
+  clearTimeout(lpT);
   if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
   if(pinch){if(ptrs.size<2){pinch=null;saveView()}if(ptrs.size===1){const [p]=[...ptrs.values()];act={kind:'pan',sx:p.x,sy:p.y,v:{...view}}}else act=null;return}
   if(!act)return;const a=act;act=null;stage.classList.remove('panning');guides=[];
@@ -976,9 +977,9 @@ addEventListener('keydown',e=>{
   if(e.code==='Space'&&!space){space=true;stage.style.cursor='grab';e.preventDefault();return}
   if(m&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if(m&&k==='y'){e.preventDefault();redo();return}
-  if(m&&k==='a'){e.preventDefault();sel=new Set(ctx.items.map(i=>i.id));render();return}
+  if(m&&k==='a'){e.preventDefault();sel=new Set(ctx.items.filter(i=>!i.hidden).map(i=>i.id));render();return}
   if(m&&k==='d'){e.preventDefault();snapshot();dupSel();save();render();return}
-  if(m&&k==='g'){e.preventDefault();snapshot();e.shiftKey?ungroupSel():groupSel();save();render();return}
+  if(m&&k==='g'&&!e.altKey){e.preventDefault();snapshot();e.shiftKey?ungroupSel():groupSel();save();render();return}
   if(m&&e.shiftKey&&k==='l'){e.preventDefault();snapshot();toggleLock();save();render();return}
   if(m&&k==="'"){e.preventDefault();toggleGrid();return}
   if(!m&&e.shiftKey&&k==='b'&&mode==='jam'){setTool('highlighter');return}
@@ -988,6 +989,19 @@ addEventListener('keydown',e=>{
   if(m&&k===']'){e.preventDefault();snapshot();doAct(e.altKey?'front':'forward',[...sel].map(byId).filter(Boolean));save();render();return}
   if(m&&k==='['){e.preventDefault();snapshot();doAct(e.altKey?'back':'backward',[...sel].map(byId).filter(Boolean));save();render();return}
   if(e.shiftKey&&k==='!'||e.shiftKey&&e.code==='Digit1'){fit(true);return}
+  if(e.shiftKey&&e.code==='Digit2'&&!m){if(sel.size)zoomToSel();return}
+  if(m&&e.altKey&&e.code==='KeyC'){e.preventDefault();if(sel.size)copyProps();return}
+  if(m&&e.altKey&&e.code==='KeyV'){e.preventDefault();if(sel.size)pasteProps();return}
+  if(m&&e.altKey&&e.code==='KeyG'&&mode!=='jam'){e.preventDefault();if(sel.size)doEdit('wrap')();return}
+  if(m&&e.altKey&&e.code==='KeyM'){e.preventDefault();useAsMask();return}
+  if(m&&e.altKey&&e.code==='KeyK'&&mode==='design'){e.preventDefault();const its=selList();if(its.length)doEdit('component')();return}
+  if(m&&e.altKey&&e.code==='KeyB'&&mode==='design'){e.preventDefault();const its=selList();if(its.length===1&&its[0].instanceOf)doEdit('detach')();return}
+  if(m&&e.shiftKey&&e.code==='KeyH'){e.preventDefault();toggleHide();return}
+  if(m&&e.shiftKey&&e.code==='KeyC'&&sel.size){e.preventDefault();copyAsPng();return}
+  if(m&&e.shiftKey&&e.code==='KeyR'&&sel.size&&clip){e.preventDefault();pasteHere(centerW(),true);return}
+  if(m&&!e.shiftKey&&!e.altKey&&(k==='b'||k==='i')&&sel.size){const its=selList().filter(i=>i.type!=='connector'&&TEXTY(i));if(its.length){e.preventDefault();edit(()=>doAct(k==='b'?'bold':'italic',its))}return}
+  if(!m&&e.shiftKey&&!e.altKey&&(e.code==='KeyH'||e.code==='KeyV')&&sel.size){e.preventDefault();flipSel(e.code==='KeyH'?'x':'y');return}
+  if(!m&&e.shiftKey&&!e.altKey&&e.code==='KeyA'&&mode==='design'&&sel.size){e.preventDefault();const its=selList();doEdit(its.length===1&&its[0].type==='frame'?(its[0].layout?'layout-off':'layout-on'):'wrap-layout')();return}
   if(m)return;
   if(k==='delete'||k==='backspace'){if(sel.size){e.preventDefault();snapshot();delSel();save();render()}return}
   if(k==='escape'){sel.clear();setTool('select');render();return}
@@ -1014,6 +1028,159 @@ addEventListener('paste',e=>{if(editing||['INPUT','TEXTAREA'].includes(e.target.
     if(mode==='jam')it={id:uid(),type:'sticky',x:c.x-100,y:c.y-100,w:200,h:200,fill:lastFill.sticky,text:txt.slice(0,4000)};
     else{it={id:uid(),type:'text',x:c.x-200,y:c.y-20,w:400,h:30,text:txt.slice(0,4000),ink:autoInk()};it.fs=defFs(it);fitText(it)}
     ctx.items.push(it);sel=new Set([it.id]);save();render()}});
+/* ---------- canvas right-click menu (Figma-style) ---------- */
+const MOD=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl+',ALT=MOD==='⌘'?'⌥':'Alt+',SHIFT=MOD==='⌘'?'⇧':'Shift+';
+const selList=()=>[...sel].map(byId).filter(Boolean);
+function edit(fn){snapshot();fn();save();render()}
+function textOf(it){if(it.type==='table')return(it.cells||[]).map(r=>(r||[]).map(c=>c?(c.runs?c.runs.map(x=>x.text||'').join(''):c.text||''):'').join('\t')).join('\n');
+  if(Array.isArray(it.runs)&&it.runs.length)return it.runs.map(x=>x.text||'').join('');return it.text||''}
+function copySel(cut){if(!sel.size)return;clip=clone(withFrameKids(selList()));navigator.clipboard?.writeText(CLIP_MARK).catch(()=>{});if(cut)edit(delSel);else toast('Copied')}
+function pasteClipAt(w,replace){if(!clip||!clip.length)return false;snapshot();let at=w;
+  if(replace){const its=selList();const r=union(its.filter(i=>i.type!=='connector'));if(r)at={x:r.x+r.w/2,y:r.y+r.h/2};delSel()}
+  const r=union(clip.filter(i=>i.type!=='connector'))||union(clip);const dx=r?Math.round(at.x-(r.x+r.w/2)):32,dy=r?Math.round(at.y-(r.y+r.h/2)):32;
+  const n=copyItems(clip,dx,dy);ctx.items.push(...n);sel=new Set(n.map(i=>i.id));save();render();return true}
+function pasteTextAt(txt,c){snapshot();let it;
+  if(mode==='jam'&&/^\s*https?:\/\/\S+\s*$/i.test(txt)){H().h.pop();addLink(txt.trim(),c);return}
+  if(mode==='jam')it={id:uid(),type:'sticky',x:c.x-100,y:c.y-100,w:200,h:200,fill:lastFill.sticky,text:txt.slice(0,4000)};
+  else{it={id:uid(),type:'text',x:c.x-200,y:c.y-20,w:400,h:30,text:txt.slice(0,4000),ink:autoInk()};it.fs=defFs(it);fitText(it)}
+  ctx.items.push(it);sel=new Set([it.id]);save();render()}
+// "Paste here": the system clipboard if it holds an image or other text, else Driftboard's own copied items
+async function pasteHere(w,replace){let txt=null;
+  try{if(navigator.clipboard&&navigator.clipboard.read){for(const ci of await navigator.clipboard.read()){const t=ci.types.find(x=>x.startsWith('image/'));
+      if(t&&!replace){const b=await ci.getType(t);addImageFile(new File([b],'pasted.'+(TYPE_EXT[t]||'png'),{type:t}),w);return}
+      if(ci.types.includes('text/plain'))txt=await(await ci.getType('text/plain')).text()}}
+    else txt=await navigator.clipboard.readText()}catch(e){try{txt=await navigator.clipboard.readText()}catch(e2){}}
+  if((txt==null||txt===CLIP_MARK)&&pasteClipAt(w,replace))return;
+  if(txt&&txt!==CLIP_MARK&&!replace){pasteTextAt(txt,w);return}
+  if(clip&&pasteClipAt(w,replace))return;
+  toast(txt==null&&!clip?'Use '+MOD+'V to paste (the browser blocked reading the clipboard)':'Nothing to paste')}
+function writeClip(type,data,msg){if(!navigator.clipboard)return toast('Copying is not available here');
+  const p=type==='text/plain'?navigator.clipboard.writeText(data):navigator.clipboard.write([new ClipboardItem({[type]:data})]);
+  p.then(()=>toast(msg),e=>toast('Could not copy: '+(e.message||e)))}
+async function pngBlobOf(list,r,bg){const scale=Math.min(2,4000/Math.max(r.w,r.h));await ensureAssets(file);const svg=await inlineAssets(svgDoc(list,r,bg,scale));
+  return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=Math.round(r.w*scale);c.height=Math.round(r.h*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    try{c.toBlob(b=>b?res(b):rej(Object.assign(new Error('PNG blocked'),{svg})),'image/png')}catch(err){rej(Object.assign(err,{svg}))}};
+    img.onerror=()=>rej(Object.assign(new Error('Could not draw'),{svg}));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)})}
+const selExportList=()=>{const list=withFrameKids(selList());return{list,r:union(list)}};
+function copyAsPng(){const{list,r}=selExportList();if(!r)return;writeClip('image/png',pngBlobOf(list,r,null),'Copied as PNG')}
+async function copyAsSvg(){const{list,r}=selExportList();if(!r)return;await ensureAssets(file);writeClip('text/plain',await inlineAssets(svgDoc(list,r,null,1)),'Copied as SVG code')}
+function exportSel(kind){const{list,r}=selExportList();if(!r)return;const its=selList();const name=fname(its.length===1?layerName(its[0]):file.name);
+  if(kind==='png')return exportPngOf(list,r,null,name);
+  ensureAssets(file).then(async()=>{if(kind==='svg')download(name+'.svg',new Blob([await inlineAssets(svgDoc(list,r,null,1))],{type:'image/svg+xml'}));
+    else{const R={x:Math.floor(r.x),y:Math.floor(r.y),w:Math.ceil(r.w),h:Math.ceil(r.h)};exportPdfPages([{w:R.w,h:R.h,svg:window.driftNative?await inlineAssets(svgDoc(list,R,'#ffffff',1)):svgDoc(list,R,'#ffffff',1)}],name)}})}
+// images: always the original bytes, never a downscaled copy
+async function imageBlob(it){if(isAsset(it.src)){const b=await DB.get('asset:'+it.src.slice(7));if(b)return b;throw new Error('image not found')}return(await fetch(it.src)).blob()}
+function copyImage(it){writeClip('image/png',imageBlob(it).then(async b=>{if(b.type==='image/png')return b;const bm=await createImageBitmap(b);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);return new Promise((res,rej)=>c.toBlob(x=>x?res(x):rej(new Error('PNG blocked')),'image/png'))}),'Image copied (full size)')}
+async function saveImage(it){try{const b=await imageBlob(it);download(fname(it.name||file.name||'image')+'.'+(TYPE_EXT[b.type]||'png'),b)}catch(e){toast('Could not save the image: '+e.message)}}
+async function naturalSize(it){const u=isAsset(it.src)?await loadAsset(it.src.slice(7)):it.src;const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=u});return{w:img.naturalWidth,h:img.naturalHeight}}
+async function resetImageSize(it){try{const n=await naturalSize(it);const c=it.crop||{w:1,h:1};edit(()=>{it.w=Math.max(1,Math.round(n.w*c.w));it.h=Math.max(1,Math.round(n.h*c.h))})}catch(e){toast('Could not read that image')}}
+function pickImage(cb){const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.onchange=()=>{const f=inp.files&&inp.files[0];if(f)cb(f)};inp.click()}
+function replaceImage(it){pickImage(async f=>{let src;try{src=await storeAsset(f,f.name)}catch(e){toast('Could not read that image');return}
+  const old={...it};it.src=src;let n=null;try{n=await naturalSize(it)}catch(e){}Object.assign(it,old);
+  edit(()=>{it.src=src;delete it.crop;if(n&&!it.fit&&Math.abs(n.w/n.h-it.w/it.h)>.01)it.fit='cover'})})}
+function flipSel(axis){const its=withFrameKids(selList()).filter(i=>!i.locked);if(!its.length)return;const r=union(its.filter(i=>i.type!=='connector'))||union(its);const k=axis==='x'?'flipX':'flipY';
+  edit(()=>{for(const it of its){if(it.type==='connector'){for(const e of['from','to'])if(!it[e].id){if(axis==='x')it[e].x=2*r.x+r.w-it[e].x;else it[e].y=2*r.y+r.h-it[e].y}continue}
+    const b=bbox(it);if(axis==='x')it.x+=(2*r.x+r.w-(b.x+b.w))-b.x;else it.y+=(2*r.y+r.h-(b.y+b.h))-b.y;
+    if(it.type==='frame'||it.type==='table')continue;if(it[k])delete it[k];else it[k]=true;if(it.rot)it.rot=-it.rot}})}
+function toggleHide(){const its=selList();if(!its.length)return;const hide=!its.every(i=>i.hidden);edit(()=>{for(const i of withFrameKids(its)){if(hide)i.hidden=true;else delete i.hidden}});toast(hide?'Hidden. Right-click the canvas to show hidden items again.':'Shown')}
+function showAllHidden(){edit(()=>ctx.items.forEach(i=>delete i.hidden))}
+let propClip=null;
+const STYLE_KEYS=['fill','stroke','sw','dash','op','r','radii','shadow','blur','blend','strokeAlign','ink','font','weight','bold','italic','fs','lh','lhp','ls','case','align','valign','ps'];
+const STYLE_TOGGLES=new Set(['dash','shadow','blur','blend','bold','italic','radii','case','ls','op']);
+function copyProps(){const it=selList()[0];if(!it)return;propClip={};for(const k of STYLE_KEYS)if(it[k]!==undefined)propClip[k]=clone(it[k]);toast('Properties copied')}
+function pasteProps(){if(!propClip)return toast('Copy properties first');const its=selList().filter(i=>!i.locked);if(!its.length)return;
+  edit(()=>{for(const it of its){for(const k of STYLE_KEYS){if(k==='fill'&&(it.type==='pen'||it.type==='connector'))continue;if(k in propClip)it[k]=clone(propClip[k]);else if(STYLE_TOGGLES.has(k))delete it[k]}if(it.type==='text')fitText(it)}})}
+function useAsMask(){const its=selList().filter(i=>i.type!=='connector');if(its.length<2)return;const L=ctx.items;const m=its.reduce((a,b)=>L.indexOf(b)<L.indexOf(a)?b:a);
+  edit(()=>{m.mask=true;for(const i of withFrameKids(its))if(i.id!==m.id)i.maskBy=m.id})}
+function removeMask(mid){edit(()=>{const m=byId(mid);if(m)delete m.mask;ctx.items.forEach(i=>{if(i.maskBy===mid)delete i.maskBy})})}
+function renameSel(it){const n=prompt(it.type==='frame'&&mode==='jam'?'Section name':'Name',layerName(it));if(n==null)return;edit(()=>{if(it.type==='frame'&&mode==='jam')it.name=n.trim()||'Section';else if(n.trim())it.name=n.trim();else delete it.name})}
+const zoomToSel=()=>{const r=union(selList());if(r)fitRect(r,8,true)};
+const doEdit=a=>()=>edit(()=>doAct(a,selList()));
+
+function itemMenu(w){const its=selList();if(!its.length)return[];const one=its.length===1?its[0]:null;const t=one&&one.type;
+  const allLocked=its.every(i=>i.locked),allHidden=its.every(i=>i.hidden);const grouped=its.length>1&&its.every(i=>i.g&&i.g===its[0].g);
+  const texty=its.filter(i=>i.type!=='connector'&&TEXTY(i));const txt=texty.map(textOf).filter(Boolean).join('\n\n');
+  const frames=its.filter(i=>i.type==='frame'),nonConn=its.filter(i=>i.type!=='connector');
+  const maskId=(one&&one.mask&&one.id)||its.map(i=>i.maskBy).find(id=>id&&byId(id)&&byId(id).mask);
+  const D=mode==='design',J=mode==='jam';
+  return[
+    {label:'Copy',hint:MOD+'C',fn:()=>copySel()},
+    {label:'Cut',hint:MOD+'X',fn:()=>copySel(true),disabled:allLocked},
+    {label:'Paste here',fn:()=>pasteHere(w)},
+    clip&&{label:'Paste to replace',hint:SHIFT+MOD+'R',fn:()=>pasteHere(w,true)},
+    {label:'Copy as',sub:[{label:'Copy as PNG',hint:SHIFT+MOD+'C',fn:copyAsPng},{label:'Copy as SVG',fn:copyAsSvg},txt&&{label:'Copy as text',fn:()=>writeClip('text/plain',txt,'Text copied')},one&&t==='link'&&{label:'Copy link',fn:()=>writeClip('text/plain',one.url,'Link copied')}]},
+    {label:'Duplicate',hint:MOD+'D',fn:doEdit('dup')},
+    {label:'Delete',hint:'Del',fn:()=>edit(delSel),disabled:allLocked},
+    {sep:true},
+    // what this kind of item can do
+    one&&TEXTY(one)&&{label:t==='connector'?'Edit label':t==='table'?'Edit table':t==='code'?'Edit code':'Edit text',hint:'Enter',fn:()=>startEdit(one)},
+    texty.length&&{label:'Text',sub:[{label:'Bold',hint:MOD+'B',on:texty.every(i=>(weightOf(i)||400)>=600),fn:doEdit('bold')},{label:'Italic',hint:MOD+'I',on:texty.every(i=>i.italic),fn:doEdit('italic')},{sep:true},
+      {label:'Bigger',fn:doEdit('bigger')},{label:'Smaller',fn:doEdit('smaller')},{sep:true},
+      ...['left','center','right'].map(a=>({label:'Align '+a,on:texty.every(i=>(i.align||(i.type==='text'?'left':'center'))===a),fn:doEdit('ta-'+a)})),{sep:true},
+      ...['top','middle','bottom'].map(a=>({label:'Align '+a,on:texty.every(i=>(i.valign||(i.type==='text'?'top':'middle'))===a),fn:doEdit('va-'+a)})),{sep:true},
+      {label:'Font…',fn:()=>{renderProps();const b=$('#props.show [data-fontpick]')||$('#right [data-fontpick]');if(b)b.click();else toast('Pick the font in the panel on the right')}}]},
+    one&&t==='image'&&{label:'Replace image…',fn:()=>replaceImage(one)},
+    one&&t==='image'&&{label:'Copy image',fn:()=>copyImage(one)},
+    one&&t==='image'&&{label:'Save image…',fn:()=>saveImage(one)},
+    one&&t==='image'&&{label:'Reset to original size',fn:()=>resetImageSize(one)},
+    one&&t==='image'&&one.crop&&{label:'Reset crop',fn:()=>edit(()=>delete one.crop)},
+    one&&t==='image'&&{label:'Image fit',sub:[['','Stretch'],['cover','Fill (crop to box)'],['contain','Fit (show all)']].map(([v,l])=>({label:l,on:(one.fit||'')===v&&!one.crop,fn:()=>edit(()=>{delete one.crop;if(v)one.fit=v;else delete one.fit})}))},
+    one&&t==='link'&&{label:'Open link',fn:()=>openLink(one)},
+    one&&t==='link'&&{label:'Edit link…',fn:doEdit('editlink')},
+    its.some(i=>i.type==='connector')&&{label:'Line',sub:[...[['straight','Straight'],['elbow','Elbow'],['curved','Curved']].map(([v,l])=>({label:l,on:its.filter(i=>i.type==='connector').every(i=>(i.route||'straight')===v),fn:()=>edit(()=>its.forEach(i=>{if(i.type==='connector')i.route=v}))})),{sep:true},{label:'Change arrowheads',fn:doEdit('heads')},{label:'Dashed',on:its.filter(i=>i.type==='connector').every(i=>i.dash),fn:doEdit('dash')}]},
+    one&&t==='frame'&&{label:J?'Select everything in section':'Select contents',fn:()=>{const k=withFrameKids([one]).filter(i=>i.id!==one.id&&!i.locked);if(k.length){sel=new Set(k.map(i=>i.id));render()}}},
+    D&&one&&t==='frame'&&!one.instanceOf&&(one.layout?{label:'Remove auto layout',fn:doEdit('layout-off')}:{label:'Add auto layout',hint:SHIFT+'A',fn:doEdit('layout-on')}),
+    D&&one&&t==='frame'&&!one.instanceOf&&(one.component?{label:'Create instance',fn:doEdit('instance')}:{label:'Create component',hint:ALT+MOD+'K',fn:doEdit('component')}),
+    D&&one&&one.instanceOf&&{label:'Go to main component',fn:doEdit('gomain')},
+    D&&one&&one.instanceOf&&{label:'Detach instance',hint:ALT+MOD+'B',fn:doEdit('detach')},
+    {sep:true},
+    {label:'Bring to front',hint:ALT+MOD+']',fn:doEdit('front')},
+    {label:'Bring forward',hint:MOD+']',fn:doEdit('forward')},
+    {label:'Send backward',hint:MOD+'[',fn:doEdit('backward')},
+    {label:'Send to back',hint:ALT+MOD+'[',fn:doEdit('back')},
+    {sep:true},
+    its.length>1&&(grouped?{label:'Ungroup',hint:SHIFT+MOD+'G',fn:doEdit('ungroup')}:{label:'Group selection',hint:MOD+'G',fn:doEdit('group')}),
+    nonConn.length&&!J&&{label:'Frame selection',hint:ALT+MOD+'G',fn:doEdit('wrap')},
+    nonConn.length&&D&&!(one&&t==='frame')&&{label:'Add auto layout',hint:SHIFT+'A',fn:doEdit('wrap-layout')},
+    J&&!frames.length&&{label:'Wrap in section',fn:doEdit('jsection')},
+    {sep:true},
+    {label:'Flip horizontal',hint:SHIFT+'H',fn:()=>flipSel('x')},
+    {label:'Flip vertical',hint:SHIFT+'V',fn:()=>flipSel('y')},
+    {sep:true},
+    maskId?{label:'Remove mask',fn:()=>removeMask(maskId)}:nonConn.length>1&&{label:'Use as mask',hint:ALT+MOD+'M',fn:useAsMask},
+    {sep:true},
+    {label:allHidden?'Show':'Hide',hint:SHIFT+MOD+'H',fn:toggleHide},
+    {label:allLocked?'Unlock':'Lock',hint:SHIFT+MOD+'L',fn:()=>edit(toggleLock)},
+    one&&{label:'Rename…',fn:()=>renameSel(one)},
+    {sep:true},
+    {label:'Copy properties',hint:ALT+MOD+'C',fn:copyProps},
+    {label:'Paste properties',hint:ALT+MOD+'V',fn:pasteProps,disabled:!propClip},
+    {sep:true},
+    {label:'Export selection',sub:[{label:'PNG',fn:()=>exportSel('png')},{label:'SVG',fn:()=>exportSel('svg')},{label:'PDF',fn:()=>exportSel('pdf')}]},
+    {label:'Zoom to selection',hint:SHIFT+'2',fn:zoomToSel},
+  ]}
+function canvasMenu(w){const hidden=ctx.items.filter(i=>i.hidden).length;return[
+  {label:'Paste here',hint:MOD+'V',fn:()=>pasteHere(w)},
+  {label:'Add image here…',fn:()=>pickImage(f=>addImageFile(f,w))},
+  {sep:true},
+  {label:'Select all',hint:MOD+'A',fn:()=>{sel=new Set(ctx.items.filter(i=>!i.locked&&!i.hidden).map(i=>i.id));render()}},
+  hidden&&{label:`Show hidden items (${hidden})`,fn:showAllHidden},
+  {sep:true},
+  {label:'Zoom to fit',hint:SHIFT+'1',fn:()=>fit(true)},
+  {label:'Zoom to 100%',hint:MOD+'0',fn:()=>zoomTo(1,innerWidth/2,innerHeight/2)},
+  mode!=='present'&&{label:'Dot grid',hint:MOD+"'",on:S.grid!==false,fn:toggleGrid},
+  mode==='present'&&{sep:true},
+  mode==='present'&&{label:'Play from this slide',hint:'P',fn:play},
+]}
+let lpT=0,lpAt=0;
+function openCanvasMenu(x,y,e){if(editing)endEdit();const w=toW(x,y);
+  let tg=e&&e.target;if(!tg||tg===stage||!tg.isConnected)tg=document.elementFromPoint(x,y)||stage;
+  let it=hitItem({target:tg,clientX:x,clientY:y});
+  if(it&&mode==='jam'&&it.type==='frame'&&!(tg.dataset&&tg.dataset.flabel)&&!sel.has(it.id))it=null;
+  if(it){if(!sel.has(it.id))sel=expandGroups(new Set([it.id]))}else sel.clear();
+  setTool('select');render();ctxMenu({x,y},it?itemMenu(w):canvasMenu(w))}
+stage.addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(lpT);if(Date.now()-lpAt<1000)return;if(act&&act.moved)return;act=null;marq=null;draft=null;openCanvasMenu(e.clientX,e.clientY,e)});
+$('#left').addEventListener('contextmenu',e=>{const l=e.target.closest('[data-layer]');if(!l)return;e.preventDefault();const id=l.dataset.layer;if(!sel.has(id))sel=new Set([id]);render();ctxMenu({x:e.clientX,y:e.clientY},itemMenu(centerW()))});
 function autoInk(){if(mode!=='present')return'#1f1d1a';const c=hex(ctx.bg||'#ffffff');const r=parseInt(c.slice(1,3),16),g=parseInt(c.slice(3,5),16),b=parseInt(c.slice(5,7),16);return(0.299*r+0.587*g+0.114*b)<140?'#ffffff':'#1f1d1a'}
 const centerW=()=>{const a=visibleArea();return toW(a.x+a.w/2,a.y+a.h/2)};
 
@@ -1158,11 +1325,27 @@ $('#home').addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer
 $('#home').addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))});
 
 // small context menu + folder picker
-function ctxMenu(anchor,items){let m=$('#ctxMenu');if(!m){m=document.createElement('div');m.id='ctxMenu';document.body.appendChild(m)}
-  m.innerHTML=items.map((it,i)=>`<button data-ci="${i}" ${it.danger?'style="color:#c0392b"':''}>${it.label}</button>`).join('');m.classList.add('show');
-  const r=anchor.getBoundingClientRect();m.style.left=Math.min(r.left,innerWidth-200)+'px';m.style.top=Math.min(r.bottom+4,innerHeight-m.offsetHeight-8)+'px';
-  m.onclick=e=>{const b=e.target.closest('[data-ci]');if(b){m.classList.remove('show');items[+b.dataset.ci].fn()}}}
-addEventListener('pointerdown',e=>{const m=$('#ctxMenu');if(m&&!e.target.closest('#ctxMenu'))m.classList.remove('show')},true);
+/* ---------- right-click menus (Home and canvas) ----------
+   items: {label, fn, hint, danger, disabled, on (check mark), sub:[items]} or {sep:true}; falsy entries are skipped.
+   anchor: an element (menu opens under it) or a point {x,y}. */
+function ctxClean(items){const out=[];for(const it of items){if(!it)continue;if(it.sep){if(out.length&&!out[out.length-1].sep)out.push(it);continue}if(it.sub){it.sub=ctxClean(it.sub);if(!it.sub.length)continue}out.push(it)}while(out.length&&out[out.length-1].sep)out.pop();return out}
+function ctxBuild(m,items){m.innerHTML=items.map((it,i)=>it.sep?'<div class="csep"></div>':`<button data-ci="${i}" class="${it.sub?'hasSub':''}" ${it.disabled?'disabled':''} ${it.danger?'style="color:#c0392b"':''}><span class="ck">${it.on?'✓':''}</span><span class="cl">${it.label}</span><span class="ch">${it.sub?'›':esc(it.hint||'')}</span></button>`).join('')}
+function ctxPlace(m,x,y,alt){m.style.maxHeight=(innerHeight-16)+'px';const w=m.offsetWidth,h=m.offsetHeight;
+  if(x+w>innerWidth-8)x=alt!=null?alt-w:innerWidth-8-w;m.style.left=Math.max(8,x)+'px';m.style.top=Math.max(8,Math.min(y,innerHeight-8-h))+'px'}
+function ctxClose(){$('#ctxMenu')?.classList.remove('show');$('#ctxSub')?.classList.remove('show')}
+function ctxMenu(anchor,items){items=ctxClean(items);if(!items.length)return;
+  let m=$('#ctxMenu');if(!m){m=document.createElement('div');m.id='ctxMenu';m.className='cmenu';document.body.appendChild(m)}
+  let s=$('#ctxSub');if(!s){s=document.createElement('div');s.id='ctxSub';s.className='cmenu';document.body.appendChild(s)}
+  s.classList.remove('show');ctxBuild(m,items);m.classList.add('show');
+  if(anchor&&anchor.getBoundingClientRect){const r=anchor.getBoundingClientRect();ctxPlace(m,r.left,r.bottom+4)}else ctxPlace(m,anchor.x+2,anchor.y+2);
+  let subOf=-1;
+  const openSub=b=>{const i=+b.dataset.ci;if(subOf===i&&s.classList.contains('show'))return;subOf=i;const sub=items[i].sub;ctxBuild(s,sub);s.classList.add('show');const r=b.getBoundingClientRect();ctxPlace(s,r.right+2,r.top-6,r.left-2);
+    s.onclick=e=>{const c=e.target.closest('[data-ci]');if(c&&!c.disabled){ctxClose();sub[+c.dataset.ci].fn()}}};
+  m.onclick=e=>{const b=e.target.closest('[data-ci]');if(!b||b.disabled)return;const it=items[+b.dataset.ci];if(it.sub){openSub(b);return}ctxClose();it.fn()};
+  m.onpointerover=e=>{const b=e.target.closest('[data-ci]');if(!b||e.pointerType==='touch')return;if(items[+b.dataset.ci].sub)openSub(b);else{s.classList.remove('show');subOf=-1}}}
+addEventListener('pointerdown',e=>{if(!e.target.closest||!e.target.closest('.cmenu'))ctxClose()},true);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#ctxMenu.show')){ctxClose();e.stopImmediatePropagation()}},true);
+addEventListener('blur',ctxClose);addEventListener('resize',ctxClose);addEventListener('wheel',e=>{if(!e.target.closest||!e.target.closest('.cmenu'))ctxClose()},{passive:true,capture:true});
 function fileCtx(id,anchor){const f=S.files.find(x=>x.id===id);ctxMenu(anchor,[
   {label:'Open',fn:()=>openFile(id)},
   {label:'Rename',fn:()=>{const n=prompt('Name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome();renderTabs()}}},
@@ -1274,10 +1457,7 @@ async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total
   if(st.reopen){openFile(st.reopen)}else if(st.n===1&&!st.bad&&!st.replaced&&boards.length===1)openFile(lastId);else goHome()}
 function exportCss(){return[...document.styleSheets].flatMap(s=>{try{return[...s.cssRules]}catch(e){return[]}}).filter(x=>x.selectorText&&x.selectorText.startsWith('.txt')).map(x=>x.cssText).join('')+'.txt{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}'}
 function svgDoc(list,r,bg,scale){const defs=$('#stage defs').outerHTML;return`<svg xmlns="${NS}" width="${r.w*scale}" height="${r.h*scale}" viewBox="${r.x} ${r.y} ${r.w} ${r.h}"><style>${exportCss()}</style>${defs}${bg?`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${bg}"/>`:''}${sceneSVG(list)}</svg>`}
-async function exportPngOf(list,r,bg,name){const scale=Math.min(2,4000/Math.max(r.w,r.h));await ensureAssets(file);const svg=await inlineAssets(svgDoc(list,r,bg,scale));
-  const img=new Image();img.onload=()=>{const c=document.createElement('canvas');c.width=Math.round(r.w*scale);c.height=Math.round(r.h*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    try{c.toBlob(b=>{if(b)download(name+'.png',b);else fallbackSvg(svg,name)})}catch(err){fallbackSvg(svg,name)}};
-  img.onerror=()=>fallbackSvg(svg,name);img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}
+async function exportPngOf(list,r,bg,name){try{download(name+'.png',await pngBlobOf(list,r,bg))}catch(e){if(e.svg)fallbackSvg(e.svg,name);else toast('Export failed: '+e.message)}}
 function fallbackSvg(svg,name){download(name+'.svg',new Blob([svg],{type:'image/svg+xml'}));toast('Saved as SVG (this browser blocked PNG export)')}
 // What to export: design = selected top-level frames, else every top-level frame, else everything; present = slides; jam = selection or everything.
 function exportTargets(){
