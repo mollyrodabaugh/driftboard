@@ -78,6 +78,14 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - **Images**: `shape:'ellipse'`, `crop:{x,y,w,h}` (0–1 fractions of the source; that region fills the box and `fit` is ignored), `fit:'cover'|'contain'` (default stretch), and `stroke`/`sw`/`strokeAlign` for a border along the same outline. The original image bytes are always used.
 - A frame with an image fill: the frame, then an image item `<frameId>_fill` with `parent:<frameId>`.
 
+## Small extras (1.7.4)
+
+- `flipX:true` / `flipY:true` on any item: mirror around the item's centre (applied after `rot`, like CSS `rotate(r) scaleX(-1)`).
+- Jam sections draw their own `stroke`/`sw`/`dash` (and `r`) when set; otherwise the default soft border.
+- `nowrap:true` on text and shapes with text: never soft-wrap; box w and alignment are kept and the text overflows visibly (centred text overflows both sides).
+- Refitting h on a rotated item (autosize height, web font loaded) keeps its centre fixed.
+- Custom font families render with `font-optical-sizing:none` (static default instance, like Figma).
+
 ## Re-importing
 
 When an imported board has the same `id` as one already in the library, it **replaces** it in the same folder, provided the board hasn't been edited in Driftboard since it was imported (the app stores `importHash`). An edited board is kept and the new version is added as "<name> (re-imported)". Images that nothing uses any more are removed after the import. Import a folder creates folders from the subfolder names only for boards that don't name a valid `folder`, and removes any folder it made that ends up empty.
