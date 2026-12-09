@@ -399,8 +399,29 @@ function itemSVG0(it){
   }
   return'';
 }
-function sectionLabel(it,z){const fs=Math.min(48,Math.max(12,15/z));const nm=it.name||'Section';const lw=Math.min(Math.max(it.w,fs*3),nm.length*fs*.58+fs*1.6),lh=fs*1.9;const ink=SECTION_INK[it.fill]||'#5b574f';const max=Math.max(1,Math.floor((lw-fs*1.6)/(fs*.58)));
-  return`<g data-id="${it.id}" style="cursor:move"><rect data-flabel="${it.id}" x="${it.x}" y="${it.y-lh-6/z}" width="${lw}" height="${lh}" rx="${lh/2}" fill="${it.fill||'#EFEDE8'}" stroke="${ink}" stroke-opacity=".35" stroke-width="${1.2/z}"/><text data-flabel="${it.id}" x="${it.x+fs*.8}" y="${it.y-6/z-lh/2+fs*.36}" font-size="${fs}" font-weight="600" fill="${ink}" font-family="-apple-system,Segoe UI,Roboto,sans-serif">${esc(nm.length>max?nm.slice(0,Math.max(1,max-1))+'…':nm)}</text></g>`}
+// Section title ink: the preset fills keep their tinted ink; any other colour gets light or dark text by contrast.
+function solidOf(f){if(f&&typeof f==='object'){const st=f.stops||[];return st.length?st[Math.floor(st.length/2)].color:null}return f}
+function rgbOf(c){if(typeof c!=='string')return null;c=c.trim();let m=c.match(/^#([0-9a-f]{3,8})$/i);
+  if(m){let h=m[1];if(h.length<6)h=h.split('').map(x=>x+x).join('');return[0,2,4].map(i=>parseInt(h.slice(i,i+2),16))}
+  m=c.match(/^rgba?\(\s*([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/i);return m?[+m[1],+m[2],+m[3]]:null}
+function lumOf(rgb){const [r,g,b]=rgb.map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b}
+function sectionInk(it){const f=solidOf(it.fill)||'#EFEDE8';const k=typeof f==='string'?f.toUpperCase():f;if(SECTION_INK[k])return SECTION_INK[k];
+  const rgb=rgbOf(f);if(!rgb)return'#5b574f';const L=lumOf(rgb);
+  // pick whichever of white / near-black reads better on this fill
+  return(1.05)/(L+.05)>=(L+.05)/(.03+.05)?'#ffffff':'#2b2925'}
+// u = world units per label pixel: 1/z for the live screen layer, 1 for exports.
+function sectionLabelAt(it,x,y,w,fs,u){const nm=it.name||'Section';const lw=Math.min(Math.max(w,fs*3),nm.length*fs*.58+fs*1.6),lh=fs*1.9;const ink=sectionInk(it);const max=Math.max(1,Math.floor((lw-fs*1.6)/(fs*.58)));
+  const bg=solidOf(it.fill)||'#EFEDE8';
+  return`<g data-id="${it.id}" style="cursor:move"><rect data-flabel="${it.id}" x="${x}" y="${y-lh-6*u}" width="${lw}" height="${lh}" rx="${lh/2}" fill="${esc(bg)}" stroke="${ink}" stroke-opacity=".35" stroke-width="${1.2*u}"/><text data-flabel="${it.id}" x="${x+fs*.8}" y="${y-6*u-lh/2+fs*.36}" font-size="${fs}" font-weight="600" fill="${ink}" font-family="-apple-system,Segoe UI,Roboto,sans-serif">${esc(nm.length>max?nm.slice(0,Math.max(1,max-1))+'…':nm)}</text></g>`}
+function sectionLabel(it,z){const fs=Math.min(48,Math.max(12,15/z));return sectionLabelAt(it,it.x,it.y,it.w,fs,1/z)}
+/* Live section titles are drawn in screen space and re-placed every frame, so they stay pinned to their section
+   while zooming instead of scaling with the board and jumping when the zoom settles. */
+let labelsHTML='';
+function drawLabels(){const el=$('#labels');let h='';
+  if(mode==='jam'&&ctx){const z=view.z,fs=Math.min(48*z,Math.max(12*z,15)),W=innerWidth,Hh=innerHeight;
+    for(const it of ctx.items){if(it.type!=="frame")continue;const p=toS(it.x,it.y),w=it.w*z;
+      if(p.x>W||p.x+Math.max(w,fs*3)<0||p.y-fs*2.2>Hh||p.y+it.h*z<0)continue;h+=sectionLabelAt(it,p.x,p.y,w,fs,1)}}
+  if(h!==labelsHTML){labelsHTML=h;el.innerHTML=h}}
 const labelsSVG=(list,z)=>mode==='jam'?list.filter(i=>i.type==='frame').map(i=>sectionLabel(i,z)).join(''):'';
 function order(list){
   const zf=zFile||file;if(mode!=='jam'&&zf&&zf.zorder==='list')return list.slice();
@@ -430,13 +451,13 @@ function patchWorld(entries){const keep=new Set();for(const e of entries)keep.ad
 function sceneEntries(pre){const L=ctx.items;const cull=mode!=='present'&&L.length>CULL_MIN;const r=cull?viewRect(.6):null;
   const out=[];const seen=new Set();if(pre)out.push(['~pre',pre]);const defs=clipMaskDefs(L);if(defs)out.push(['~defs',defs]);
   for(const it of order(L)){if(r&&!nearView(it,r))continue;const h=itemWrapped(it);if(!h)continue;let k=it.id;if(seen.has(k)){let n=2;while(seen.has(k+'#'+n))n++;k+='#'+n}seen.add(k);out.push([k,h])}
-  const lb=labelsSVG(L,view.z);if(lb)out.push(['~labels',lb]);return{out,r}}
+  return{out,r}}
 function drawView(){
   world.setAttribute('transform',`translate(${view.x},${view.y}) scale(${view.z})`);
   const g=$('#dots');const s=24*view.z;g.setAttribute('width',s);g.setAttribute('height',s);g.setAttribute('patternTransform',`translate(${view.x%s},${view.y%s})`);
   g.firstElementChild.setAttribute('r',Math.max(.6,Math.min(1.4,1.1*view.z)));
   grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;
-  drawOverlay();$('#zoomPct').textContent=Math.round(view.z*100)+'%';
+  drawLabels();drawOverlay();$('#zoomPct').textContent=Math.round(view.z*100)+'%';
   // zoom changes previews and label sizes: redraw once the zooming settles
   if(drawn&&drawn.z!==view.z){clearTimeout(zoomT);zoomT=setTimeout(render,160)}}
 function draw(){
@@ -448,7 +469,7 @@ function draw(){
   let pre='';
   if(mode==='present')pre=`<rect x="0" y="0" width="${SLIDE.w}" height="${SLIDE.h}" fill="${ctx.bg||'#fff'}" filter="url(#sh2)"/><clipPath id="slideClip"><rect width="${SLIDE.w}" height="${SLIDE.h}"/></clipPath>`;
   lodZ=view.z;try{const sc=sceneEntries(pre);patchWorld(sc.out);drawn={ctx,z:view.z,r:sc.r}}finally{lodZ=0}
-  drawOverlay();
+  drawLabels();drawOverlay();
   $('#zoomPct').textContent=Math.round(view.z*100)+'%';
   renderProps();renderSides();
 }
