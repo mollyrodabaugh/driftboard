@@ -275,7 +275,7 @@ function lineHTMLs(it){if(it.runs&&it.runs.length){const out=[[]];for(const r of
   return String(it.text??'').split('\n').map(esc)}
 // lines:[{list:'bullet'|'number',indent}|null] (one per line) and ps paragraph spacing → block per line with hanging indent
 function paraHTML(it){const hasLists=Array.isArray(it.lines)&&it.lines.some(Boolean);const txt=String(it.text??'');
-  if(!hasLists&&(!(+it.ps>0)||!txt.includes('\n')))return it.runs&&it.runs.length?runsHTML(it.runs):esc(txt);
+  if(!hasLists&&(!(+it.ps>0)||!txt.includes('\n')))return it.runs&&it.runs.length?'<span>'+runsHTML(it.runs)+'</span>':esc(txt);
   const ls=lineHTMLs(it);const counters=[];
   return ls.map((h,i)=>{const L=hasLists?it.lines[i]:null;const ind=Math.max(0,+(L&&L.indent)||0);let st=`flex-shrink:0;${i<ls.length-1&&+it.ps>0?`margin-bottom:${+it.ps}px;`:''}`;
     if(L&&(L.list==='bullet'||L.list==='number')){counters.length=ind+1;let mark='•';if(L.list==='number'){counters[ind]=(counters[ind]||0)+1;mark=counters[ind]+'.'}else counters[ind]=0;
@@ -739,7 +739,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
   return ctx.items.filter(i=>ids.has(i.id))}
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
-function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if((+it.ps>0&&String(it.text||'').includes('\n'))||(Array.isArray(it.lines)&&it.lines.some(Boolean)))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
+function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if((it.runs&&it.runs.length)||(+it.ps>0&&String(it.text||'').includes('\n'))||(Array.isArray(it.lines)&&it.lines.some(Boolean)))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
 function fitText(it){const cy=it.y+(it.h||0)/2;it.h=Math.max(measureText(it),defFs(it)*1.3);if(it.rot)it.y=cy-it.h/2}
 
 /* ---------- text editing ---------- */
