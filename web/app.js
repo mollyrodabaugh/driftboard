@@ -434,8 +434,9 @@ function sectionLabel(it,z){const fs=Math.min(48,Math.max(12,15/z));return secti
 /* Live section titles are drawn in screen space and re-placed every frame, so they stay pinned to their section
    while zooming instead of scaling with the board and jumping when the zoom settles. */
 let labelsHTML='';
+const zoomLabel=()=>{const p=view.z*100;return(p<1?p.toFixed(1):Math.round(p))+'%'};
 function drawLabels(){const el=$('#labels');let h='';
-  if(mode==='jam'&&ctx){const z=view.z,fs=Math.min(48*z,Math.max(12*z,15)),W=innerWidth,Hh=innerHeight;
+  if(mode==='jam'&&ctx&&Math.min(48*view.z,Math.max(12*view.z,15))>=4){const z=view.z,fs=Math.min(48*z,Math.max(12*z,15)),W=innerWidth,Hh=innerHeight;
     for(const it of ctx.items){if(it.type!=="frame"||it.hidden)continue;const p=toS(it.x,it.y),w=it.w*z;
       if(p.x>W||p.x+Math.max(w,fs*3)<0||p.y-fs*2.2>Hh||p.y+it.h*z<0)continue;h+=sectionLabelAt(it,p.x,p.y,w,fs,1)}}
   if(h!==labelsHTML){labelsHTML=h;el.innerHTML=h}}
@@ -474,7 +475,7 @@ function drawView(){
   const g=$('#dots');const s=24*view.z;g.setAttribute('width',s);g.setAttribute('height',s);g.setAttribute('patternTransform',`translate(${view.x%s},${view.y%s})`);
   g.firstElementChild.setAttribute('r',Math.max(.6,Math.min(1.4,1.1*view.z)));
   grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;
-  drawLabels();drawOverlay();$('#zoomPct').textContent=Math.round(view.z*100)+'%';
+  drawLabels();drawOverlay();$('#zoomPct').textContent=zoomLabel();
   // zoom changes previews and label sizes: redraw once the zooming settles
   if(drawn&&drawn.z!==view.z){clearTimeout(zoomT);zoomT=setTimeout(render,160)}}
 function draw(){
@@ -487,7 +488,7 @@ function draw(){
   if(mode==='present')pre=`<rect x="0" y="0" width="${SLIDE.w}" height="${SLIDE.h}" fill="${ctx.bg||'#fff'}" filter="url(#sh2)"/><clipPath id="slideClip"><rect width="${SLIDE.w}" height="${SLIDE.h}"/></clipPath>`;
   lodZ=view.z;try{const sc=sceneEntries(pre);patchWorld(sc.out);drawn={ctx,z:view.z,r:sc.r}}finally{lodZ=0}
   drawLabels();drawOverlay();
-  $('#zoomPct').textContent=Math.round(view.z*100)+'%';
+  $('#zoomPct').textContent=zoomLabel();
   renderProps();renderSides();
 }
 function drawOverlay(){
@@ -966,7 +967,8 @@ stage.addEventListener('dblclick',e=>{const it=hitItem(e);const tgt=document.ele
     startEdit(it);return}
   if((!it||it.type==='frame')&&tool==='select'&&mode==='jam'){const w=toW(e.clientX,e.clientY);snapshot();const s={id:uid(),type:'sticky',x:w.x-100,y:w.y-100,w:200,h:200,fill:lastFill.sticky,text:''};ctx.items.push(s);sel=new Set([s.id]);startEdit(s);save()}});
 function hoverCursor(e){if(tool!=='select'||space)return;stage.style.cursor=(e.target.dataset&&e.target.dataset.handle)?'':hitItem(e)?'move':'default'}
-const clampZ=z=>Math.max(.03,Math.min(8,z));
+const ZMIN=.002;   // 0.2%: far enough to see a whole imported board
+const clampZ=z=>Math.max(ZMIN,Math.min(8,z));
 // Instant zoom: for pinches and trackpads, which already move in tiny continuous steps.
 function zoomAt(z,cx,cy){stopZoom();z=clampZ(z);const w=toW(cx,cy);view={x:cx-w.x*z,y:cy-w.y*z,z};renderView();placeEditor();saveView()}
 /* Smooth zoom: mouse-wheel notches, the +/- buttons and keys set a target zoom, and each frame eases toward it
