@@ -552,7 +552,7 @@ function doAct(a,its){
   else if(a==='uncomponent')its.forEach(i=>delete i.component);
   else if(a==='instance'){const src=its[0];const m=src.instanceOf?byId(src.instanceOf):src;if(!m)return;const n={id:uid(),type:'frame',instanceOf:m.id,name:m.name||'Component',x:src.x+src.w+60,y:src.y,w:m.w,h:m.h,fill:m.fill,r:m.r};ctx.items.push(n);sel=new Set([n.id])}
   else if(a==='detach'){const inst=its[0];const m=byId(inst.instanceOf);if(!m)return;const kids=withFrameKids([m]).filter(k=>k.id!==m.id);const copies=copyItems(kids,inst.x-m.x,inst.y-m.y);delete inst.instanceOf;if(m.layout){inst.layout=clone(m.layout);const map=new Map(kids.map((k,i)=>[k.id,copies[i]]));inst.kids=(m.kids||[]).map(id=>map.get(id)?.id).filter(Boolean)}copies.forEach(c=>delete c.component);ctx.items.splice(ctx.items.indexOf(inst)+1,0,...copies)}
-  else if(a==='gomain'){const m=byId(its[0].instanceOf);if(m){sel=new Set([m.id]);fitRect(bbox(m),2)}}
+  else if(a==='gomain'){const m=byId(its[0].instanceOf);if(m){sel=new Set([m.id]);fitRect(bbox(m),2,true)}}
   else if(a==='layout-on'){const f=its[0];const kids=directKids(f).filter(i=>i.type!=='connector');const xs=kids.map(k=>bbox(k));const spreadX=Math.max(0,...xs.map(b=>b.x))-Math.min(0,...xs.map(b=>b.x));const hz=kids.length>1&&(Math.max(...xs.map(b=>b.x))-Math.min(...xs.map(b=>b.x)))>(Math.max(...xs.map(b=>b.y))-Math.min(...xs.map(b=>b.y)));
     f.layout={dir:hz?'h':'v',gap:12,pad:16,align:'start',hug:false};f.kids=kids.sort((x,y)=>hz?bbox(x).x-bbox(y).x:bbox(x).y-bbox(y).y).map(k=>k.id)}
   else if(a==='layout-off'){its.forEach(f=>{delete f.layout;delete f.kids})}
@@ -801,7 +801,7 @@ stage.addEventListener('pointerdown',e=>{
   if(editing)endEdit();
   $('#menu').classList.remove('show');
   if(document.activeElement&&document.activeElement!==document.body&&document.activeElement.blur)document.activeElement.blur();
-  stage.setPointerCapture(e.pointerId);
+  stage.setPointerCapture(e.pointerId);stopZoom();
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){
     if(act&&act.snap&&act.moved){ctx.items=JSON.parse(act.snap);H().h.pop();updUndo()}
@@ -928,21 +928,44 @@ stage.addEventListener('dblclick',e=>{const it=hitItem(e);const tgt=document.ele
   if((!it||it.type==='frame')&&tool==='select'&&mode==='jam'){const w=toW(e.clientX,e.clientY);snapshot();const s={id:uid(),type:'sticky',x:w.x-100,y:w.y-100,w:200,h:200,fill:lastFill.sticky,text:''};ctx.items.push(s);sel=new Set([s.id]);startEdit(s);save()}});
 function hoverCursor(e){if(tool!=='select'||space)return;stage.style.cursor=(e.target.dataset&&e.target.dataset.handle)?'':hitItem(e)?'move':'default'}
 const clampZ=z=>Math.max(.03,Math.min(8,z));
-function zoomAt(z,cx,cy){z=clampZ(z);const w=toW(cx,cy);view={x:cx-w.x*z,y:cy-w.y*z,z};renderView();placeEditor();saveView()}
+// Instant zoom: for pinches and trackpads, which already move in tiny continuous steps.
+function zoomAt(z,cx,cy){stopZoom();z=clampZ(z);const w=toW(cx,cy);view={x:cx-w.x*z,y:cy-w.y*z,z};renderView();placeEditor();saveView()}
+/* Smooth zoom: mouse-wheel notches, the +/- buttons and keys set a target zoom, and each frame eases toward it
+   around an anchor point (so quick notches add up into one glide instead of jumps). fitRect(...,true) glides the whole view. */
+const ZOOM_TAU=75;   // ms; ~95% of the way there in ~3×TAU
+let zA=null,zRaf=0;
+function stopZoom(){zA=null}
+function zoomTo(z,cx,cy){const tz=clampZ(z);if(zA&&zA.tz){zA.tz=tz;zA.cx=cx;zA.cy=cy}else{zA={tz,cx,cy,t:performance.now()};zoomTick()}}
+function zoomBy(f,cx,cy){zoomTo((zA&&zA.tz?zA.tz:view.z)*f,cx,cy)}
+function glideTo(v,dur=320){const cx=innerWidth/2,cy=innerHeight/2;zA={from:{...view,w:toW(cx,cy)},to:{...v,w:{x:(cx-v.x)/v.z,y:(cy-v.y)/v.z}},cx,cy,t0:performance.now(),dur};zoomTick()}
+function zoomTick(){if(!zRaf)zRaf=requestAnimationFrame(zoomStep)}
+function zoomStep(now){zRaf=0;if(!zA)return;
+  if(zA.tz){const dt=Math.min(50,Math.max(0,now-zA.t));zA.t=now;
+    const lz=Math.log(view.z),lt=Math.log(zA.tz);let nz=Math.exp(lz+(lt-lz)*(1-Math.exp(-dt/ZOOM_TAU)));
+    const done=Math.abs(lt-Math.log(nz))<.003;if(done)nz=zA.tz;
+    const w=toW(zA.cx,zA.cy);view={x:zA.cx-w.x*nz,y:zA.cy-w.y*nz,z:nz};if(done)zA=null}
+  else{const p=Math.min(1,(now-zA.t0)/zA.dur),k=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2,a=zA.from,b=zA.to;
+    const z=Math.exp(Math.log(a.z)+(Math.log(b.z)-Math.log(a.z))*k),wx=a.w.x+(b.w.x-a.w.x)*k,wy=a.w.y+(b.w.y-a.w.y)*k;
+    view=p>=1?{x:b.x,y:b.y,z:b.z}:{x:zA.cx-wx*z,y:zA.cy-wy*z,z};if(p>=1)zA=null}
+  renderView();placeEditor();if(zA)zoomTick();else saveView()}
 stage.addEventListener('wheel',e=>{e.preventDefault();
-  if(e.ctrlKey||e.metaKey){zoomAt(view.z*Math.exp(-e.deltaY*(e.deltaMode?0.05:0.01)),e.clientX,e.clientY)}
-  else{view={...view,x:view.x-e.deltaX,y:view.y-e.deltaY};renderView();placeEditor();saveView()}},{passive:false});
+  if(e.ctrlKey||e.metaKey){const d=e.deltaY*(e.deltaMode===1?33:e.deltaMode===2?800:1);
+    // trackpad pinch (small pixel deltas): follow the fingers directly; mouse notches: glide
+    if(e.deltaMode===0&&Math.abs(e.deltaY)<40&&!(zA&&zA.tz))zoomAt(view.z*Math.exp(-d*0.01),e.clientX,e.clientY);
+    else zoomBy(Math.exp(-d*0.0022),e.clientX,e.clientY)}
+  else{if(zA&&!zA.tz)stopZoom();view={...view,x:view.x-e.deltaX,y:view.y-e.deltaY};renderView();placeEditor();saveView()}},{passive:false});
 let gz=1;stage.addEventListener('gesturestart',e=>{e.preventDefault();gz=view.z});stage.addEventListener('gesturechange',e=>{e.preventDefault();zoomAt(gz*e.scale,e.clientX,e.clientY)});
 document.addEventListener('gesturestart',e=>e.preventDefault());
 
 function toggleGrid(){S.grid=S.grid===false;render();persist();toast(S.grid?'Dot grid on':'Dot grid off')}
 $('#gridBtn').onclick=toggleGrid;
-$('#zoomIn').onclick=()=>zoomAt(view.z*1.25,innerWidth/2,innerHeight/2);
-$('#zoomOut').onclick=()=>zoomAt(view.z/1.25,innerWidth/2,innerHeight/2);
-$('#zoomPct').onclick=fit;
+$('#zoomIn').onclick=()=>zoomBy(1.25,innerWidth/2,innerHeight/2);
+$('#zoomOut').onclick=()=>zoomBy(1/1.25,innerWidth/2,innerHeight/2);
+$('#zoomPct').onclick=()=>fit(true);
 function visibleArea(){const cs=getComputedStyle(document.body);const L=parseFloat(cs.getPropertyValue('--leftW'))||0,R=parseFloat(cs.getPropertyValue('--rightW'))||0;return{x:L+12,y:60,w:innerWidth-L-R-24,h:innerHeight-60-80}}
-function fitRect(r,maxZ){const a=visibleArea();const pad=narrow()?16:48;const z=clampZ(Math.min((a.w-pad*2)/Math.max(r.w,1),(a.h-pad*2)/Math.max(r.h,1),maxZ));view={z,x:a.x+a.w/2-(r.x+r.w/2)*z,y:a.y+a.h/2-(r.y+r.h/2)*z};render();save()}
-function fit(){if(mode==='present')return fitRect({x:0,y:0,...SLIDE},4);const r=union(ctx.items);if(!r){view={x:innerWidth/2,y:innerHeight/2,z:1};render();return}fitRect(r,mode==='jam'?1.5:2)}
+function fitRect(r,maxZ,anim){const a=visibleArea();const pad=narrow()?16:48;const z=clampZ(Math.min((a.w-pad*2)/Math.max(r.w,1),(a.h-pad*2)/Math.max(r.h,1),maxZ));const v={z,x:a.x+a.w/2-(r.x+r.w/2)*z,y:a.y+a.h/2-(r.y+r.h/2)*z};
+  if(anim){glideTo(v);return}stopZoom();view=v;render();save()}
+function fit(anim){anim=anim===true;if(mode==='present')return fitRect({x:0,y:0,...SLIDE},4,anim);const r=union(ctx.items);if(!r){stopZoom();view={x:innerWidth/2,y:innerHeight/2,z:1};render();return}fitRect(r,mode==='jam'?1.5:2,anim)}
 
 /* ---------- keyboard ---------- */
 addEventListener('keydown',e=>{
@@ -959,12 +982,12 @@ addEventListener('keydown',e=>{
   if(m&&e.shiftKey&&k==='l'){e.preventDefault();snapshot();toggleLock();save();render();return}
   if(m&&k==="'"){e.preventDefault();toggleGrid();return}
   if(!m&&e.shiftKey&&k==='b'&&mode==='jam'){setTool('highlighter');return}
-  if(m&&(k==='='||k==='+')){e.preventDefault();zoomAt(view.z*1.25,innerWidth/2,innerHeight/2);return}
-  if(m&&k==='-'){e.preventDefault();zoomAt(view.z/1.25,innerWidth/2,innerHeight/2);return}
-  if(m&&k==='0'){e.preventDefault();zoomAt(1,innerWidth/2,innerHeight/2);return}
+  if(m&&(k==='='||k==='+')){e.preventDefault();zoomBy(1.25,innerWidth/2,innerHeight/2);return}
+  if(m&&k==='-'){e.preventDefault();zoomBy(1/1.25,innerWidth/2,innerHeight/2);return}
+  if(m&&k==='0'){e.preventDefault();zoomTo(1,innerWidth/2,innerHeight/2);return}
   if(m&&k===']'){e.preventDefault();snapshot();doAct(e.altKey?'front':'forward',[...sel].map(byId).filter(Boolean));save();render();return}
   if(m&&k==='['){e.preventDefault();snapshot();doAct(e.altKey?'back':'backward',[...sel].map(byId).filter(Boolean));save();render();return}
-  if(e.shiftKey&&k==='!'||e.shiftKey&&e.code==='Digit1'){fit();return}
+  if(e.shiftKey&&k==='!'||e.shiftKey&&e.code==='Digit1'){fit(true);return}
   if(m)return;
   if(k==='delete'||k==='backspace'){if(sel.size){e.preventDefault();snapshot();delSel();save();render()}return}
   if(k==='escape'){sel.clear();setTool('select');render();return}
@@ -1014,7 +1037,7 @@ function deleteFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filte
 function moveFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filter(Boolean);if(!fs.length)return;pickFolder(fs.length===1?fs[0].folder||null:null,to=>{fs.forEach(f=>f.folder=to);homeSel.clear();persist();renderHome();toast(fs.length===1?'Moved':`Moved ${fs.length} boards`)},fs.length===1?fs[0].id:null)}
 function selCtx(anchor){const n=homeSel.size;ctxMenu(anchor,[{label:`Move ${n} boards to folder…`,fn:()=>moveFiles([...homeSel])},{label:`Download ${n} boards`,fn:()=>{const fs=selFiles();exportBundle('driftboard-'+fs.length+'-boards',{driftboard:3,files:fs},fs)}},{label:'Clear selection',fn:()=>{homeSel.clear();renderHome()}},{label:`Delete ${n} boards`,danger:true,fn:()=>deleteFiles([...homeSel])}])}
 function setBodyMode(){document.body.className=(S.active==='home'?'home ':'has-file ')+'mode-'+mode+(window.driftNative?' native':'');applySides()}
-function openFile(id){endEdit();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
+function openFile(id){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
   if(!S.open.includes(id))S.open.push(id);S.active=id;
   mode=file.kind;setBodyMode();buildTools();
   if(mode==='present'){file.cur=Math.min(file.cur||0,file.slides.length-1)}
@@ -1023,7 +1046,7 @@ function openFile(id){endEdit();if(file&&S.active!=='home')file.view={...view};c
   document.title=file.name+' · Driftboard';
   if(file.view)view={...file.view};else{view={x:innerWidth/2,y:innerHeight/2,z:1};requestAnimationFrame(fit)}
   renderTabs();save();render()}
-function goHome(){endEdit();if(file&&S.active!=='home')file.view={...view};S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
+function goHome(){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
 function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;if(S.active===id&&file){file.view={...view}}S.open.splice(i,1);
   if(S.active===id){const next=S.open[i]||S.open[i-1];if(next)openFile(next);else goHome()}else renderTabs();persist()}
 function renderTabs(){$('#homeBtn').classList.toggle('on',S.active==='home');
