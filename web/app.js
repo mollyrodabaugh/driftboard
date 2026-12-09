@@ -260,7 +260,8 @@ const defFs=it=>it.fs||({sticky:20,text:mode==='present'?64:mode==='design'?18:2
 // Figma-style typography: lh (px) or lhp (multiplier ≤4, else percent), ls letter spacing px, case, autosize, overflow
 function typoCSS(it){let c='';if(it.lh==='normal')c+='line-height:normal;';else if(+it.lh>0)c+=`line-height:${+it.lh}px;`;else if(+it.lhp>0)c+=`line-height:${+it.lhp<=4?+it.lhp:+it.lhp/100};`;
   if(it.ls)c+=`letter-spacing:${+it.ls}px;`;const tt={upper:'uppercase',lower:'lowercase',title:'capitalize'}[it.case];if(tt)c+=`text-transform:${tt};`;
-  if(it.autosize==='width')c+='white-space:pre;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
+  if(it.autosize==='width'||it.nowrap)c+='white-space:pre;';if(it.nowrap)c+=`overflow:visible;align-items:${{left:'flex-start',right:'flex-end',center:'center'}[it.align]||(it.type==='text'?'flex-start':'center')};`;
+  if(it.font&&!FONTS[it.font])c+='font-optical-sizing:none;';if(it.overflow==='visible')c+='overflow:visible;';else if(it.overflow==='hidden')c+='overflow:hidden;';return c}
 // one HTML string per \n-separated line (keeps rich-text runs)
 function lineHTMLs(it){if(it.runs&&it.runs.length){const out=[[]];for(const r of it.runs){const parts=String(r.text??'').split('\n');parts.forEach((t,i)=>{if(i)out.push([]);if(t)out[out.length-1].push({...r,text:t})})}return out.map(seg=>seg.length?runsHTML(seg):'')}
   return String(it.text??'').split('\n').map(esc)}
@@ -274,7 +275,7 @@ function paraHTML(it){const hasLists=Array.isArray(it.lines)&&it.lines.some(Bool
     counters.length=0;return`<div style="${st}${ind?`padding-left:${ind*1.5}em;`:''}">${h||'&#8203;'}</div>`}).join('')}
 function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it.align};`:'';const va=it.valign?`justify-content:${{top:'flex-start',middle:'center',bottom:'flex-end'}[it.valign]};`:'';
   const ff=fontCSS(it);
-  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${paraHTML(it)}</div></foreignObject>`}
+  return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${it.nowrap?`<div style="flex-shrink:0;white-space:pre">${paraHTML(it)}</div>`:paraHTML(it)}</div></foreignObject>`}
 const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
 /* ---------- fonts: any family name + weight 100–900 ---------- */
 const TEXTY=i=>i.text!=null||['text','sticky','rect','ellipse','diamond','table','code',...['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron']].includes(i.type);
@@ -326,8 +327,9 @@ function fxDefs(it){let d='';const f=it.fill;
     d+=`<filter id="fx${it.id}" x="-50%" y="-50%" width="200%" height="200%">${p}</filter>`}
   return d}
 const BLENDS=new Set(['multiply','screen','overlay','darken','lighten','color-dodge','color-burn','hard-light','soft-light','difference','exclusion','hue','saturation','color','luminosity','plus-lighter']);
-function itemSVG(it){const inner=itemSVG0(it);const defs=fxDefs(it);const hasFx=defs.includes('<filter');const bl=it.blend&&BLENDS.has(it.blend)?it.blend:'';if(!defs&&!it.rot&&!bl)return inner;
-  const b=bbox(it);return`<g${it.rot?` transform="rotate(${+it.rot} ${b.x+b.w/2} ${b.y+b.h/2})"`:''}${hasFx?` filter="url(#fx${it.id})"`:''}${bl?` style="mix-blend-mode:${bl}"`:''}>${defs?`<defs>${defs}</defs>`:''}${inner}</g>`}
+function itemSVG(it){const inner=itemSVG0(it);const defs=fxDefs(it);const hasFx=defs.includes('<filter');const bl=it.blend&&BLENDS.has(it.blend)?it.blend:'';const fl=it.flipX||it.flipY;if(!defs&&!it.rot&&!bl&&!fl)return inner;
+  const b=bbox(it),cx=b.x+b.w/2,cy=b.y+b.h/2;let tf=it.rot?`rotate(${+it.rot} ${cx} ${cy})`:'';if(fl)tf+=` translate(${cx} ${cy}) scale(${it.flipX?-1:1} ${it.flipY?-1:1}) translate(${-cx} ${-cy})`;
+  return`<g${tf?` transform="${tf.trim()}"`:''}${hasFx?` filter="url(#fx${it.id})"`:''}${bl?` style="mix-blend-mode:${bl}"`:''}>${defs?`<defs>${defs}</defs>`:''}${inner}</g>`}
 const SHAPES=['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron'];
 function shapePath(it){const {x,y,w,h}=it;const P=pts=>'M'+pts.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join('L')+'Z';
   switch(it.type){
@@ -354,7 +356,7 @@ function itemSVG0(it){
   const hasText=it.text&&!hidden;
   switch(it.type){
     case'frame':{let inner='';if(it.instanceOf&&instDepth<4){const m=byId(it.instanceOf);if(m){instDepth++;try{inner=`<clipPath id="ic${it.id}"><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r||0}"/></clipPath><g clip-path="url(#ic${it.id})" style="pointer-events:none"><g transform="translate(${it.x-m.x},${it.y-m.y})">${renderItems(childrenOf(m)).replace(/ data-id="[^"]*"/g,'')}</g></g>`}finally{instDepth--}}}
-      if(mode==='jam'){const ink=SECTION_INK[it.fill]||'#5b574f';return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="16" fill="${it.fill||'#EFEDE8'}" stroke="${ink}" stroke-opacity=".25" stroke-width="${1.5/(view.z||1)}"/></g>`}
+      if(mode==='jam'){const ink=SECTION_INK[it.fill]||'#5b574f';const own=it.stroke&&it.stroke!=='none';return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??16}" fill="${fillOf(it,'#EFEDE8')}" stroke="${own?esc(it.stroke):ink}" stroke-opacity="${own?1:.25}" stroke-width="${own?(+it.sw||1):1.5/(view.z||1)}" ${own?dashAttr(it,+it.sw||1):''}/></g>`}
       return`<g ${id}${op}>${boxShapeSVG(it,false,radiiOf(it),fillOf(it,'#fff'),'none')}${inner}</g>`}
     case'sticky':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="4" fill="${fillOf(it,'#FFE58A')}" filter="url(#sh)"/>${hasText?textBlock(it,'sticky',defFs(it)):''}</g>`;
     case'rect':return`<g ${id}${op}>${(it.radii||it.strokeAlign)?boxShapeSVG(it,false,radiiOf(it,mode==='jam'?10:0),fillOf(it,'none'),jamStroke):`<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??(mode==='jam'?10:0)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>`}${hasText?textBlock(it,'',defFs(it)):''}</g>`;
@@ -689,7 +691,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
 function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if((+it.ps>0&&String(it.text||'').includes('\n'))||(Array.isArray(it.lines)&&it.lines.some(Boolean)))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
-function fitText(it){it.h=Math.max(measureText(it),defFs(it)*1.3)}
+function fitText(it){const cy=it.y+(it.h||0)/2;it.h=Math.max(measureText(it),defFs(it)*1.3);if(it.rot)it.y=cy-it.h/2}
 
 /* ---------- text editing ---------- */
 let editing=null;
