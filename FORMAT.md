@@ -34,6 +34,7 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
   - Components: the main frame has `component: true`. An instance is `{type:'frame', instanceOf: mainId, x,y,w,h}`, and it draws the main's children.
 - **sticky**: `fill`, `text`, `fs`, `bold`, `ink`.
 - **rect | ellipse | diamond**: `fill` (or `'none'`), `stroke` (or `'none'`), `sw`, `r` (rect only), `text`, `fs`, `bold`, `italic`, `ink`, `align` (left/center/right), `valign` (top/middle/bottom), `font` ('' | 'serif' | 'mono').
+  - Text area (1.9.2): rect = the box minus 10px padding; ellipse = the inscribed rectangle (w/√2 × h/√2, centred, no padding); diamond = the centred w/2 × h/2 rectangle. This matches Figma/FigJam line breaks.
 - **text**: `text` (plain, `\n` for line breaks), `fs`, `bold`, `italic`, `ink`, `align`, `font`, `w`. `h` is recomputed from the content.
 - **image**: `src` (a data: URL, ideally ≤2000px), `fit:'cover'` to crop instead of stretch, `r`.
 - **pen**: `x, y`, `pts: [x0,y0,x1,y1,…]` relative to x,y, `stroke`, `sw`.
