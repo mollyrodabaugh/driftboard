@@ -1,8 +1,8 @@
 {
- "version": "1.7.4",
+ "version": "1.8.0",
  "files": {
-  "app.css": "1c710ddcb4899feef948110f36598fbd2723a8e3fc3bd4ff0744573b6748eb52",
-  "app.js": "5f0333f84959592e61e3bc6e6e443d297bbe1c3c0dfba9dbb1423d3c87d2ce54",
+  "app.css": "3b086f34255756dc87666600692e2b21ddece7449c12c9316ae912ef9b6ef900",
+  "app.js": "2f8d46b375bb85989e38f01cfcae205e0260a221fe5ced42a86f9d398ea9e6ec",
   "icons/apple-touch-icon.png": "ad1d5621b837bd17d0ee42bf2ae899d522a3796721903929fba65d839d7d40b1",
   "icons/driftboard.ico": "d122756c672e5ceaa670b0a1993507e66ac94668ff2f97a2ee009d83699a7b1c",
   "icons/icon-192.png": "1a1198bc04b17fa485daa81aec84dd1ab8be7c837726de80d41630d9f2e99e69",
@@ -10,7 +10,7 @@
   "icons/icon-maskable-512.png": "f2ac92d7340b1a753f24b03c08b4a1a42f126f23d9776fc9bc8ac90a508085f9",
   "index.html": "3f9acafcaa84a290bfdf62e386baba2da380f557e1d14b1cb8a886e1963d9230",
   "manifest.webmanifest": "0ecb949f24e5fef3ca6f050299594540d92544473c231319177a513e2ab32821",
-  "version.json": "9c3ad6c1c21cdd8865c95f68f97a3237231aa734e7c4472ecccdc5102232abd0"
+  "version.json": "cab1af40b0e443cbd2141f86d374d3a5faed2d98f3a0de2cec73f75ab945c021"
  },
  "minShell": "1.4.0"
 }
