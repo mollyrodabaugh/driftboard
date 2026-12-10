@@ -292,12 +292,17 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
     const box = bb(n), size = n.size || { x: box.width, y: box.height };
     let vx = 0, vy = 0, vw = size.x, vh = size.y, ox = 0, oy = 0;
     if (vw < 0.5 || vh < 0.5) { // straight lines and flat strokes: size the box from the drawn geometry on the flat axis
-      if (isRotated(n)) return null;
       const pb = pathBounds([...(n.fillGeometry || []), ...(n.strokeGeometry || [])]); if (!pb) return null;
       if (vw < 0.5) { vx = pb.x; vw = Math.max(pb.w, 0.5); ox = pb.x; }
       if (vh < 0.5) { vy = pb.y; vh = Math.max(pb.h, 0.5); oy = pb.y; }
     }
-    const o = mk('vector', { x: box.x + ox, y: box.y + oy, width: vw === size.x ? box.width : vw, height: vh === size.y ? box.height : vh }, n);
+    let vb = box;
+    if (ox || oy || vw !== size.x || vh !== size.y) { // centre of the geometry box, carried through the node's transform
+      const b0 = bb0(n), t = n.relativeTransform || [[1, 0, 0], [0, 1, 0]], ddx = vx + vw / 2 - size.x / 2, ddy = vy + vh / 2 - size.y / 2;
+      const cx = b0.x + b0.width / 2 + t[0][0] * ddx + t[0][1] * ddy, cy = b0.y + b0.height / 2 + t[1][0] * ddx + t[1][1] * ddy;
+      vb = { x: cx - vw / 2, y: cy - vh / 2, width: vw, height: vh };
+    }
+    const o = mk('vector', vb, n);
     delete o.strokeAlign;
     if (effects(n, o)) return null;
     o.vw = Math.round(vw * 1e4) / 1e4; o.vh = Math.round(vh * 1e4) / 1e4; if (vx) o.vx = vx; if (vy) o.vy = vy;
