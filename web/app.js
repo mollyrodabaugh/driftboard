@@ -239,6 +239,12 @@ function bbox(it){
   if(it.type==='connector'){const [p,q]=connEnds(it);return{x:Math.min(p.x,q.x),y:Math.min(p.y,q.y),w:Math.abs(p.x-q.x),h:Math.abs(p.y-q.y)}}
   return{x:it.x,y:it.y,w:it.w,h:it.h}
 }
+// bounds of what is actually drawn: hidden items and mask shapes left out, items clipped to their clipping frames
+function shownBounds(list){return withItems(list,()=>{let a=1e9,b=1e9,c=-1e9,d=-1e9,n=0;
+  for(const it of list){if(it.hidden||it.mask)continue;let r=bbox(it);
+    if(it.parent)for(const fid of ancestorsClip(it)){const f=byId(fid);if(!f)continue;const q=bbox(f);const x0=Math.max(r.x,q.x),y0=Math.max(r.y,q.y),x1=Math.min(r.x+r.w,q.x+q.w),y1=Math.min(r.y+r.h,q.y+q.h);r={x:x0,y:y0,w:x1-x0,h:y1-y0}}
+    if(!(r.w>=0&&r.h>=0))continue;n++;a=Math.min(a,r.x);b=Math.min(b,r.y);c=Math.max(c,r.x+r.w);d=Math.max(d,r.y+r.h)}
+  return n?{x:a,y:b,w:c-a,h:d-b}:list.length?union(list):null})}
 function union(list){let a=1e9,b=1e9,c=-1e9,d=-1e9;for(const it of list){const r=bbox(it);a=Math.min(a,r.x);b=Math.min(b,r.y);c=Math.max(c,r.x+r.w);d=Math.max(d,r.y+r.h)}return list.length?{x:a,y:b,w:c-a,h:d-b}:null}
 const inside=(r,f)=>r.x>=f.x-.5&&r.y>=f.y-.5&&r.x+r.w<=f.x+f.w+.5&&r.y+r.h<=f.y+f.h+.5;
 function anchor(ref,toward){
@@ -352,11 +358,14 @@ function gfUrl(f,info){const fam=encodeURIComponent(f).replace(/%20/g,'+');
   const ax=[...info.axes].sort((a,b)=>{const la=a.tag===a.tag.toLowerCase(),lb=b.tag===b.tag.toLowerCase();if(la!==lb)return la?-1:1;return a.tag<b.tag?-1:a.tag>b.tag?1:0});
   const rng=ax.map(a=>a.min===a.max?String(a.min):`${a.min}..${a.max}`).join(',');const tags=ax.map(a=>a.tag).join(',');
   return`https://fonts.googleapis.com/css2?family=${fam}:${info.italic?'ital,':''}${tags}@${info.italic?`0,${rng};1,${rng}`:rng}&display=swap`}
+// family → promise of the Google Fonts stylesheet URL that loaded for it (null: installed locally, or not found)
+const fontSheet=new Map();
 function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))return;fontRequested.add(f);
+  let done;fontSheet.set(f,new Promise(r=>done=r));
   const fam=encodeURIComponent(f).replace(/%20/g,'+');
-  const add=(urls)=>{const u=urls.shift();if(!u)return;const l=document.createElement('link');l.rel='stylesheet';l.href=u;l.onerror=()=>{l.remove();add(urls)};
-    l.onload=()=>document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()});document.head.appendChild(l)};
-  const go=async()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return;let full=null;try{full=gfUrl(f,await gfAxes(f))}catch(e){}
+  const add=(urls)=>{const u=urls.shift();if(!u)return done(null);const l=document.createElement('link');l.rel='stylesheet';l.href=u;l.onerror=()=>{l.remove();add(urls)};
+    l.onload=()=>{done(u);document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()})};document.head.appendChild(l)};
+  const go=async()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return done(null);let full=null;try{full=gfUrl(f,await gfAxes(f))}catch(e){}
     add([full,`https://fonts.googleapis.com/css2?family=${fam}:ital,wght@0,100..900;1,100..900&display=swap`,`https://fonts.googleapis.com/css2?family=${fam}&display=swap`].filter(Boolean))};
   setTimeout(go,0)}
 // font-variation-settings from axes:{wdth:66.5,…}
@@ -1105,7 +1114,7 @@ $('#zoomPct').onclick=()=>fit(true);
 function visibleArea(){const cs=getComputedStyle(document.body);const L=parseFloat(cs.getPropertyValue('--leftW'))||0,R=parseFloat(cs.getPropertyValue('--rightW'))||0;return{x:L+12,y:60,w:innerWidth-L-R-24,h:innerHeight-60-80}}
 function fitRect(r,maxZ,anim){const a=visibleArea();const pad=narrow()?16:48;const z=clampZ(Math.min((a.w-pad*2)/Math.max(r.w,1),(a.h-pad*2)/Math.max(r.h,1),maxZ));const v={z,x:a.x+a.w/2-(r.x+r.w/2)*z,y:a.y+a.h/2-(r.y+r.h/2)*z};
   if(anim){glideTo(v);return}stopZoom();view=v;render();save()}
-function fit(anim){anim=anim===true;if(mode==='present')return fitRect({x:0,y:0,...SLIDE},4,anim);const r=union(ctx.items);if(!r){stopZoom();view={x:innerWidth/2,y:innerHeight/2,z:1};render();return}fitRect(r,mode==='jam'?1.5:2,anim)}
+function fit(anim){anim=anim===true;if(mode==='present')return fitRect({x:0,y:0,...SLIDE},4,anim);const r=shownBounds(ctx.items);if(!r){stopZoom();view={x:innerWidth/2,y:innerHeight/2,z:1};render();return}fitRect(r,mode==='jam'?1.5:2,anim)}
 
 /* ---------- keyboard ---------- */
 addEventListener('keydown',e=>{
@@ -1381,34 +1390,66 @@ const thumbCache=new Map();
 const TH_W=640,TH_H=400;let thumbCss=null;const thumbQ=[],thumbQd=new Set();let thumbBusy=false;
 // Card pictures include the board's images (from their small 'mini:' previews). Until those exist the card is drawn
 // without them, and it is redrawn once the previews are made in the background.
-const THUMB_IMG_MAX=1500;
-function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return`<img data-tid="${f.id}" src="${thumbCache.get(key)}" alt="" draggable="false">`;
+const THUMB_IMG_MAX=1500,TH_VER=2;
+// a card picture is redrawn when the board is edited, re-imported with new content, or the way cards are drawn changes
+const thumbKey=f=>f.id+':'+f.updated+':'+(f.importHash||'')+':'+TH_VER;
+function thumbSVG(f){const key=thumbKey(f);if(thumbCache.has(key))return`<img data-tid="${f.id}" src="${thumbCache.get(key)}" alt="" draggable="false">`;
   queueThumb(f);return`<img data-tid="${f.id}" data-thumb="${f.id}" alt="" draggable="false" style="visibility:hidden">`}
 function queueThumb(f){if(!thumbQd.has(f.id)){thumbQd.add(f.id);thumbQ.push(f)}if(!thumbBusy)setTimeout(thumbWork,0)}
-function boardImageNames(f){const ns=new Set();imageRefs(f,(it,k)=>{const v=it[k];if(isAsset(v)&&!/\.(svg|gif)$/.test(v))ns.add(v.slice(7))});return[...ns]}
+// what a card shows: the first slide, or everything drawn on the board (hidden layers and clipped-away overflow left out)
+function thumbPlan(f){let vb=null,list;
+  if(f.kind==='present'){const s=f.slides&&f.slides[0];if(!s)return null;list=s.items;vb={x:0,y:0,w:SLIDE.w,h:SLIDE.h}}
+  else{list=f.items||[];const r=shownBounds(list);if(r){const pad=Math.max(r.w,r.h)*.06+10;vb={x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2}}}
+  if(!vb||!(vb.w>0&&vb.h>0))return null;const sc=Math.min(TH_W/vb.w,TH_H/vb.h);
+  return{vb,list,sc,W:Math.max(1,Math.round(vb.w*sc)),H:Math.max(1,Math.round(vb.h*sc))}}
+// the images a card needs, with the size each is drawn at on the card (px). Specks too small to see are skipped,
+// and very busy boards keep only their largest images.
+function thumbImages(f,sc){const px=new Map();
+  imageRefs(f,(it,k)=>{const v=it[k];if(!isAsset(v)||it.hidden)return;const n=v.slice(7);
+    const c=k==='src'&&it.crop?Math.max(.01,Math.min(+it.crop.w||1,+it.crop.h||1)):1;const p=Math.max(+it.w||0,+it.h||0)*sc/c;if(p>(px.get(n)||0))px.set(n,p)});
+  let ras=[],vec=[];for(const[n,p]of px){if(p<1.5)continue;(/\.(svg|gif)$/.test(n)?vec:ras).push({n,px:p})}
+  if(ras.length>THUMB_IMG_MAX)ras=ras.sort((a,b)=>b.px-a.px).slice(0,THUMB_IMG_MAX);return{ras,vec}}
 const thumbUpgrading=new Set();
 function upgradeThumbLater(f,names){if(thumbUpgrading.has(f.id))return;thumbUpgrading.add(f.id);
-  Promise.all(names.map(n=>ensurePreview(n,false))).then(()=>{thumbUpgrading.delete(f.id);if(!S.files.includes(f))return;thumbCache.delete(f.id+':'+f.updated);queueThumb(f)})}
-function boardSVG(f){const m=mode;mode=f.kind;noAssets=true;zFile=f;
-  try{let vb=null,body='';if(f.kind==='present'){const s=f.slides[0];vb={x:0,y:0,w:SLIDE.w,h:SLIDE.h};body=`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`}
-    else{const its=f.items;const r=withItems(its,()=>union(its));if(r){const pad=Math.max(r.w,r.h)*.06+10;vb={x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2};body=sceneSVG(its)}}
-    if(!vb)return null;if(thumbCss==null)thumbCss=exportCss();const sc=Math.min(TH_W/vb.w,TH_H/vb.h);const W=Math.max(1,Math.round(vb.w*sc)),H=Math.max(1,Math.round(vb.h*sc));
-    return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
+  Promise.all(names.map(n=>ensurePreview(n,false))).then(()=>{thumbUpgrading.delete(f.id);if(!S.files.includes(f))return;thumbCache.delete(thumbKey(f));queueThumb(f)})}
+// fonts for a card: an <img> of an SVG can't use the page's web fonts, so the board's Google fonts are embedded
+const fontEmbeds=new Map();
+function fontsOf(f){const set=new Set();const add=t=>{if(t&&t.font&&!FONTS[t.font]&&!GENERIC.has(t.font))set.add(t.font)};
+  for(const list of itemLists(f))for(const i of list){if(i.hidden)continue;add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set]}
+function fontEmbed(fam){if(fontEmbeds.has(fam))return fontEmbeds.get(fam);
+  const p=(async()=>{ensureFont(fam);const w=fontSheet.get(fam);if(!w)return'';
+    const url=await Promise.race([w,new Promise(r=>setTimeout(()=>r(undefined),8000))]);if(url===undefined){fontEmbeds.delete(fam);return''}if(!url)return'';
+    const css=await(await fetch(url)).text();let out='';
+    for(const m of css.matchAll(/(?:\/\*\s*([\w-]+)\s*\*\/\s*)?@font-face\s*\{([^}]*)\}/g)){if(m[1]&&m[1]!=='latin'&&m[1]!=='latin-ext')continue;let body=m[2];
+      for(const u of [...new Set(body.match(/https:[^)'"\s]+/g)||[])]){const r=await fetch(u);if(!r.ok)throw new Error('font '+r.status);body=body.split(u).join(await blobToDataURL(await r.blob()))}
+      out+=`@font-face{${body}}`}
+    return out})().catch(e=>{console.warn('card font',fam,e);fontEmbeds.delete(fam);return''});
+  fontEmbeds.set(fam,p);return p}
+async function thumbFontCss(f){const fams=fontsOf(f);if(!fams.length)return'';if(window.driftNative&&!localFonts)await loadLocalFonts();
+  return(await Promise.all(fams.map(fontEmbed))).join('')}
+function boardSVG(f,plan,css){const m=mode;mode=f.kind;noAssets=true;zFile=f;
+  try{const{vb,W,H,list}=plan;const body=(f.kind==='present'?`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${f.slides[0].bg||'#fff'}"/>`:'')+sceneSVG(list);
+    if(thumbCss==null)thumbCss=exportCss();
+    return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${css||''}${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
   finally{mode=m;noAssets=false;zFile=null}}
-async function makeBoardThumb(f){const key=f.id+':'+f.updated;await loadHave();
-  let names=boardImageNames(f);if(names.length>THUMB_IMG_MAX)names=[];const ready=names.every(n=>prevHave.mini.has(n));
+async function makeBoardThumb(f){const key=thumbKey(f);await loadHave();
+  const plan=thumbPlan(f);if(!plan)return'';const{ras,vec}=thumbImages(f,plan.sc);const names=ras.map(x=>x.n);const ready=names.every(n=>prevHave.mini.has(n));
   const rec=await DB.get('bthumb:'+f.id).catch(()=>null);
-  if(rec&&rec.u===f.updated&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);return URL.createObjectURL(rec.b)}
-  let img=false;if(names.length&&ready){const bs=await DB.getMany(names.map(n=>'mini:'+n));thumbImgs=new Map();
-    for(let i=0;i<names.length;i++){let b=bs[i];if(b==='orig')b=await DB.get('asset:'+names[i]);if(b)thumbImgs.set(names[i],await blobToDataURL(b))}img=true}
+  if(rec&&rec.k===key&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);return URL.createObjectURL(rec.b)}
+  let img=false;const imgs=new Map();
+  if(names.length&&ready){// the 1024 preview for images drawn bigger than the small one, else the small one
+    const keys=ras.map(x=>(x.px>MINI*1.1&&prevHave.thumb.has(x.n)?'thumb:':'mini:')+x.n);const bs=await DB.getMany(keys);
+    for(let i=0;i<names.length;i++){let b=bs[i];if(b==='orig')b=await DB.get('asset:'+names[i]);if(b)imgs.set(names[i],await blobToDataURL(b))}img=true}
   else if(names.length)upgradeThumbLater(f,names);
-  let d;try{d=boardSVG(f)}finally{thumbImgs=null}if(!d)return'';const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
+  if(vec.length){const bs=await DB.getMany(vec.map(x=>'asset:'+x.n));for(let i=0;i<vec.length;i++){const b=bs[i];if(b&&b.size<=4e6)imgs.set(vec[i].n,await blobToDataURL(b))}}
+  const css=await thumbFontCss(f);
+  thumbImgs=imgs;let d;try{d=boardSVG(f,plan,css)}finally{thumbImgs=null}const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
   const c=document.createElement('canvas');c.width=d.W;c.height=d.H;c.getContext('2d').drawImage(im,0,0,d.W,d.H);
-  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(f.id+':'+f.updated===key)DB.batch([['bthumb:'+f.id,{u:f.updated,b,img}]]).catch(()=>{});return URL.createObjectURL(b)}
+  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(thumbKey(f)===key)DB.batch([['bthumb:'+f.id,{k:key,u:f.updated,b,img}]]).catch(()=>{});return URL.createObjectURL(b)}
 async function thumbWork(){if(thumbBusy)return;thumbBusy=true;
   try{while(thumbQ.length){// cards on screen first
       let i=thumbQ.findIndex(f=>{const el=document.querySelector(`img[data-thumb="${f.id}"]`);if(!el)return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});if(i<0)i=0;
-      const f=thumbQ.splice(i,1)[0];thumbQd.delete(f.id);if(!S.files.includes(f))continue;const key=f.id+':'+f.updated;if(thumbCache.has(key))continue;
+      const f=thumbQ.splice(i,1)[0];thumbQd.delete(f.id);if(!S.files.includes(f))continue;const key=thumbKey(f);if(thumbCache.has(key))continue;
       let u='';try{u=await makeBoardThumb(f)}catch(e){console.warn('preview',f.name,e)}
       for(const k of [...thumbCache.keys()])if(k.startsWith(f.id+':')){const o=thumbCache.get(k);if(o)URL.revokeObjectURL(o);thumbCache.delete(k)}
       thumbCache.set(key,u);
@@ -1616,7 +1657,7 @@ function exportTargets(){
   const selIts=[...sel].map(byId).filter(Boolean);
   if(mode==='design'){let frames=selIts.filter(i=>i.type==='frame');if(!frames.length&&!selIts.length)frames=ctx.items.filter(f=>f.type==='frame'&&!framesContaining(f).length);
     if(frames.length)return frames.map(f=>({name:fname(f.name||'frame'),list:withFrameKids([f]),r:bbox(f),bg:null}))}
-  const list=selIts.length?withFrameKids(selIts):ctx.items;const r=union(list);if(!r)return[];const pad=mode==='jam'?40:0;
+  const list=selIts.length?withFrameKids(selIts):ctx.items;const r=selIts.length?union(list):shownBounds(list);if(!r)return[];const pad=mode==='jam'?40:0;
   return[{name:fname(file.name),list,r:{x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2},bg:mode==='jam'?'#f6f4ef':null}]}
 function closeMenu(){$('#menu').classList.remove('show')}
 $('#exportPng').onclick=()=>{closeMenu();let t=exportTargets();if(mode==='present')t=[t[file.cur]];if(!t.length)return toast('Nothing to export');t.forEach((x,i)=>setTimeout(()=>exportPngOf(x.list,x.r,x.bg,x.name),i*400))};
