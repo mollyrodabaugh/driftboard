@@ -33,6 +33,9 @@ function parseCsv(t) {
 }
 const inv = parseCsv(fs.readFileSync(path.join(WORK, 'figma-inventory.csv'), 'utf8')).slice(1).filter(r => r.length >= 5)
   .map(([project, name, type, edited, link]) => ({ project, name, type, edited, key: link.split('/').pop(), link }));
+// boards Molly moved to other folders stay there on every re-run: <workDir>/project-overrides.json = { "<fileKey>": "<folder name>" }
+{ let ov = {}; try { ov = JSON.parse(fs.readFileSync(path.join(WORK, 'project-overrides.json'), 'utf8')); } catch { }
+  for (const f of inv) if (ov[f.key]) f.project = ov[f.key]; }
 
 // ---------- http ----------
 const sleep = ms => new Promise(r => setTimeout(r, ms));
