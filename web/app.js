@@ -274,8 +274,8 @@ function boxShapeSVG(it,ellipse,rd,fill,strokeDef){const st=strokeAttr(it,stroke
 let zFile=null;
 function ancestorsClip(it){const out=[];let p=it.parent,n=0;while(p&&n++<40){const f=byId(p);if(!f)break;if(f.type==='frame'&&f.clip)out.push(f.id);p=f.parent}return out}
 function clipMaskDefs(list){let d='';for(const f of list){if(f.type==='frame'&&f.clip)d+=`<clipPath id="fc${f.id}" clipPathUnits="userSpaceOnUse"><path d="${boxShapePath(f,false,radiiOf(f))}"/></clipPath>`;
-    if(f.mask){let body;const geo=['rect','ellipse','diamond','frame',...SHAPES].includes(f.type);
-      if(geo&&f.maskType!=='luminance'){const c={...f,fill:'#000',stroke:'none',text:'',runs:null,op:1,mask:false,maskBy:null,shadow:null,blur:0};body=itemSVG(c)}
+    if(f.mask){let body;const geo=['frame','vector',...ALLSHAPES].includes(f.type);
+      if(geo&&f.maskType!=='luminance'){const c={...f,fill:'#000',stroke:f.type==='vector'&&!(f.paths||[]).length?'#000':'none',text:'',runs:null,op:1,mask:false,maskBy:null,shadow:null,blur:0};body=itemSVG(c)}
       else body=itemSVG({...f,mask:false,maskBy:null});
       if(f.maskBy&&f.maskBy!==f.id){const m2=byId(f.maskBy);if(m2&&m2.mask)body=`<g mask="url(#mk${m2.id})">${body}</g>`}
       d+=`<mask id="mk${f.id}" maskUnits="userSpaceOnUse" x="-1e7" y="-1e7" width="2e7" height="2e7" style="mask-type:${f.maskType==='luminance'?'luminance':'alpha'}">${body.replace(/ data-id="[^"]*"/g,'')}</mask>`}}
@@ -327,8 +327,9 @@ function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it
   return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${it.nowrap?`<div style="flex-shrink:0;white-space:pre">${paraHTML(it)}</div>`:paraHTML(it)}</div></foreignObject>`}
 const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
 /* ---------- fonts: any family name + weight 100–900 ---------- */
-const TEXTY=i=>i.text!=null||['text','sticky','rect','ellipse','diamond','table','code',...['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron']].includes(i.type);
+const TEXTY=i=>i.text!=null||['text','sticky','table','code',...ALLSHAPES].includes(i.type);
 document.addEventListener('click',e=>{const b=e.target.closest('[data-fontpick]');if(!b)return;e.preventDefault();e.stopPropagation();const its=[...sel].map(byId).filter(Boolean).filter(TEXTY);if(!its.length)return;fontPicker(b,its[0].font,f=>setFont(its,f))},true);
+document.addEventListener('change',e=>{const s=e.target.closest('[data-jshape]');if(!s||!ALLSHAPES.includes(s.value))return;const its=[...sel].map(byId).filter(i=>i&&ALLSHAPES.includes(i.type));if(!its.length)return;snapshot();its.forEach(i=>i.type=s.value);save();render()},true);
 document.addEventListener('change',e=>{const s=e.target.closest('[data-weight]');if(!s)return;const its=[...sel].map(byId).filter(Boolean).filter(TEXTY);if(its.length)setWeight(its,s.value)},true);
 const WEB_FONTS=['Inter','Roboto','Open Sans','Lato','Montserrat','Poppins','Nunito','Raleway','Work Sans','DM Sans','Manrope','Space Grotesk','IBM Plex Sans','Source Sans 3','Rubik','Karla','Outfit','Plus Jakarta Sans','Figtree','Playfair Display','Merriweather','Lora','DM Serif Display','Libre Baskerville','Fraunces','Bebas Neue','Oswald','Archivo Black','Caveat','Patrick Hand','Permanent Marker','Kalam','Gochi Hand','Shadows Into Light','Indie Flower','Architects Daughter','JetBrains Mono','IBM Plex Mono','Fira Code','Space Mono','Roboto Mono'];
 const GENERIC=new Set(['serif','sans-serif','monospace','cursive','system-ui']);
@@ -395,10 +396,60 @@ const BLENDS=new Set(['multiply','screen','overlay','darken','lighten','color-do
 function itemSVG(it){const inner=itemSVG0(it);const defs=fxDefs(it);const hasFx=defs.includes('<filter');const bl=it.blend&&BLENDS.has(it.blend)?it.blend:'';const fl=it.flipX||it.flipY;if(!defs&&!it.rot&&!bl&&!fl)return inner;
   const b=bbox(it),cx=b.x+b.w/2,cy=b.y+b.h/2;let tf=it.rot?`rotate(${+it.rot} ${cx} ${cy})`:'';if(fl)tf+=` translate(${cx} ${cy}) scale(${it.flipX?-1:1} ${it.flipY?-1:1}) translate(${-cx} ${-cy})`;
   return`<g${tf?` transform="${tf.trim()}"`:''}${hasFx?` filter="url(#fx${it.id})"`:''}${bl?` style="mix-blend-mode:${bl}"`:''}>${defs?`<defs>${defs}</defs>`:''}${inner}</g>`}
-const SHAPES=['triangle','star','polygon','hexagon','parallelogram','arrowRight','arrowLeft','chevron'];
+const SHAPES=['triangle','triangleDown','star','polygon','hexagon','parallelogram','trapezoid','arrowRight','arrowLeft','chevron','plus','cylinder','queue','file','folder','document','documents','process','storage','manualInput','shield','speech','junction','or'];
+const SHAPE_NAMES={rect:'Rectangle',ellipse:'Ellipse',diamond:'Diamond',triangle:'Triangle',triangleDown:'Triangle down',star:'Star',polygon:'Polygon',hexagon:'Hexagon',parallelogram:'Parallelogram',trapezoid:'Trapezoid',arrowRight:'Arrow right',arrowLeft:'Arrow left',chevron:'Chevron',plus:'Plus',cylinder:'Database',queue:'Queue',file:'File',folder:'Folder',document:'Document',documents:'Documents',process:'Predefined process',storage:'Internal storage',manualInput:'Manual input',shield:'Shield',speech:'Speech bubble',junction:'Summing junction',or:'Or',vector:'Vector'};
+const ALLSHAPES=['rect','ellipse','diamond',...SHAPES];
+const shapeSelect=(cur,attr='data-k="stype"')=>`<select ${attr}>${ALLSHAPES.map(t=>`<option value="${t}" ${cur===t?'selected':''}>${SHAPE_NAMES[t]}</option>`).join('')}</select>`;
+const ellD=(x,y,w,h)=>`M${x},${y+h/2}A${w/2},${h/2} 0 1 0 ${x+w},${y+h/2}A${w/2},${h/2} 0 1 0 ${x},${y+h/2}Z`;
+const cylRy=it=>Math.min(it.h*.12,it.w*.25),queRx=it=>Math.min(it.w*.12,it.h*.25),foldK=it=>Math.min(it.w,it.h)*.22,docsO=it=>Math.min(it.w,it.h)*.07;
+// details drawn on top of a shape as lines only (no fill)
+function shapeDeco(it){const {x,y,w,h}=it;switch(it.type){
+    case'cylinder':{const r=cylRy(it);return`M${x},${y+r}A${w/2},${r} 0 0 0 ${x+w},${y+r}`}
+    case'queue':{const r=queRx(it);return`M${x+w-r},${y}A${r},${h/2} 0 0 0 ${x+w-r},${y+h}`}
+    case'file':{const k=foldK(it);return`M${x+w-k},${y}V${y+k}H${x+w}`}
+    case'process':return`M${x+w*.1},${y}V${y+h}M${x+w*.9},${y}V${y+h}`;
+    case'storage':return`M${x+w*.14},${y}V${y+h}M${x},${y+h*.18}H${x+w}`;
+    case'junction':{const cx=x+w/2,cy=y+h/2,dx=w/2*Math.SQRT1_2,dy=h/2*Math.SQRT1_2;return`M${cx-dx},${cy-dy}L${cx+dx},${cy+dy}M${cx+dx},${cy-dy}L${cx-dx},${cy+dy}`}
+    case'or':return`M${x+w/2},${y}V${y+h}M${x},${y+h/2}H${x+w}`}
+  return''}
+// sheets drawn behind the main outline (same fill and stroke)
+function shapeUnder(it){if(it.type!=='documents')return[];const o=docsO(it);return[2,1].map(k=>shapePath({...it,type:'document',x:it.x+o*k,y:it.y,w:it.w-o*2,h:it.h-o*2}))}
+function shapeIns(it){const {x,y,w,h}=it;switch(it.type){
+    case'triangle':return{x:x+w*.2,y:y+h*.35,w:w*.6,h:h*.6};
+    case'triangleDown':return{x:x+w*.2,y:y+h*.05,w:w*.6,h:h*.6};
+    case'star':return{x:x+w*.25,y:y+h*.28,w:w*.5,h:h*.5};
+    case'plus':return{x:x+w*.04,y:y+h/3,w:w*.92,h:h/3};
+    case'junction':case'or':return inscribed({...it,type:'ellipse'});
+    case'cylinder':{const r=cylRy(it);return{x:x+w*.08,y:y+r*2,w:w*.84,h:h-r*3}}
+    case'queue':{const r=queRx(it);return{x:x+r,y,w:w-r*3,h}}
+    case'folder':{const t=Math.min(h*.16,24);return{x:x+w*.08,y:y+t,w:w*.84,h:h-t}}
+    case'document':return{x:x+w*.08,y,w:w*.84,h:h*.86};
+    case'documents':{const o=docsO(it);return{x:x+w*.08,y:y+o*2,w:w*.84-o*2,h:(h-o*2)*.86}}
+    case'process':return{x:x+w*.12,y,w:w*.76,h};
+    case'storage':return{x:x+w*.16,y:y+h*.18,w:w*.8,h:h*.82};
+    case'manualInput':return{x:x+w*.08,y:y+h*.2,w:w*.84,h:h*.8};
+    case'shield':return{x:x+w*.12,y,w:w*.76,h:h*.75};
+    case'speech':return{x:x+w*.08,y,w:w*.84,h:h*.8};
+    case'file':case'trapezoid':return{x:x+w*.1,y,w:w*.8,h}}
+  return{x:x+w*.12,y,w:w*.76,h}}
+
 function shapePath(it){const {x,y,w,h}=it;const P=pts=>'M'+pts.map(p=>p[0].toFixed(2)+','+p[1].toFixed(2)).join('L')+'Z';
   switch(it.type){
     case'triangle':return P([[x+w/2,y],[x+w,y+h],[x,y+h]]);
+    case'triangleDown':return P([[x,y],[x+w,y],[x+w/2,y+h]]);
+    case'trapezoid':{const k=Math.min(w*.2,h*.6);return P([[x+k,y],[x+w-k,y],[x+w,y+h],[x,y+h]])}
+    case'manualInput':return P([[x,y+h*.2],[x+w,y],[x+w,y+h],[x,y+h]]);
+    case'plus':{const a=w/3,b=h/3;return P([[x+a,y],[x+2*a,y],[x+2*a,y+b],[x+w,y+b],[x+w,y+2*b],[x+2*a,y+2*b],[x+2*a,y+h],[x+a,y+h],[x+a,y+2*b],[x,y+2*b],[x,y+b],[x+a,y+b]])}
+    case'file':{const k=foldK(it);return P([[x,y],[x+w-k,y],[x+w,y+k],[x+w,y+h],[x,y+h]])}
+    case'folder':{const t=Math.min(h*.16,24),tw=Math.min(w*.4,w-t);return P([[x,y],[x+tw,y],[x+tw+t,y+t],[x+w,y+t],[x+w,y+h],[x,y+h]])}
+    case'process':case'storage':return P([[x,y],[x+w,y],[x+w,y+h],[x,y+h]]);
+    case'junction':case'or':return ellD(x,y,w,h);
+    case'cylinder':{const r=cylRy(it);return`M${x},${y+r}A${w/2},${r} 0 0 1 ${x+w},${y+r}V${y+h-r}A${w/2},${r} 0 0 1 ${x},${y+h-r}Z`}
+    case'queue':{const r=queRx(it);return`M${x+r},${y}H${x+w-r}A${r},${h/2} 0 0 1 ${x+w-r},${y+h}H${x+r}A${r},${h/2} 0 0 1 ${x+r},${y}Z`}
+    case'document':return`M${x},${y}H${x+w}V${y+h*.86}C${x+w*.75},${y+h*.68} ${x+w*.5},${y+h*1.04} ${x},${y+h*.88}Z`;
+    case'documents':{const o=docsO(it);return shapePath({...it,type:'document',x,y:y+o*2,w:w-o*2,h:h-o*2})}
+    case'shield':return`M${x},${y}H${x+w}V${y+h*.45}C${x+w},${y+h*.75} ${x+w*.72},${y+h*.9} ${x+w/2},${y+h}C${x+w*.28},${y+h*.9} ${x},${y+h*.75} ${x},${y+h*.45}Z`;
+    case'speech':{const bh=h*.8,r=Math.min(w,bh)*.12;return`M${x+r},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+bh-r}Q${x+w},${y+bh} ${x+w-r},${y+bh}H${x+w*.34}L${x+w*.14},${y+h}L${x+w*.18},${y+bh}H${x+r}Q${x},${y+bh} ${x},${y+bh-r}V${y+r}Q${x},${y} ${x+r},${y}Z`}
     case'hexagon':return P([[x+w*.25,y],[x+w*.75,y],[x+w,y+h/2],[x+w*.75,y+h],[x+w*.25,y+h],[x,y+h/2]]);
     case'parallelogram':{const k=w*(it.skew??.2);return P([[x+k,y],[x+w,y],[x+w-k,y+h],[x,y+h]])}
     case'arrowRight':{const hw=Math.min(w*.4,h);return P([[x,y+h*.28],[x+w-hw,y+h*.28],[x+w-hw,y],[x+w,y+h/2],[x+w-hw,y+h],[x+w-hw,y+h*.72],[x,y+h*.72]])}
@@ -427,8 +478,15 @@ function itemSVG0(it){
     case'rect':return`<g ${id}${op}>${(it.radii||it.strokeAlign)?boxShapeSVG(it,false,radiiOf(it,mode==='jam'?10:0),fillOf(it,'none'),jamStroke):`<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??(mode==='jam'?10:0)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>`}${hasText?textBlock(it,'',defFs(it)):''}</g>`;
     case'ellipse':if(it.strokeAlign&&it.strokeAlign!=='center')return`<g ${id}${op}>${boxShapeSVG(it,true,null,fillOf(it,'none'),jamStroke)}${hasText?textBlock(it,'inset',defFs(it),inscribed(it)):''}</g>`;return`<g ${id}${op}><ellipse cx="${it.x+it.w/2}" cy="${it.y+it.h/2}" rx="${it.w/2}" ry="${it.h/2}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)}/>${hasText?textBlock(it,'inset',defFs(it),inscribed(it)):''}</g>`;
     case'diamond':{const cx=it.x+it.w/2,cy=it.y+it.h/2;return`<g ${id}${op}><path d="M${cx},${it.y}L${it.x+it.w},${cy}L${cx},${it.y+it.h}L${it.x},${cy}Z" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)} stroke-linejoin="round"/>${hasText?textBlock(it,'inset',defFs(it),inscribed(it)):''}</g>`}
-    case'triangle':case'star':case'polygon':case'hexagon':case'parallelogram':case'arrowRight':case'arrowLeft':case'chevron':{const ins=it.type==='triangle'?{x:it.x+it.w*.2,y:it.y+it.h*.35,w:it.w*.6,h:it.h*.6}:it.type==='star'?{x:it.x+it.w*.25,y:it.y+it.h*.28,w:it.w*.5,h:it.h*.5}:{x:it.x+it.w*.12,y:it.y,w:it.w*.76,h:it.h};
-      return`<g ${id}${op}><path d="${shapePath(it)}" fill="${fillOf(it,'none')}" ${strokeAttr(it,jamStroke)} stroke-linejoin="round"/>${hasText?textBlock(it,'',defFs(it),ins):''}</g>`}
+    case'vector':{const vw=+it.vw||0,vh=+it.vh||0,sx=vw>0?it.w/vw:1,sy=vh>0?it.h/vh:1,ks=Math.sqrt(Math.abs(sx*sy))||1;
+      const tf=`translate(${it.x-(+it.vx||0)*sx} ${it.y-(+it.vy||0)*sy}) scale(${sx} ${sy})`,F=fillOf(it,'none'),S=it.stroke&&it.stroke!=='none'?esc(it.stroke):'';
+      const rule=p=>p.rule==='evenodd'?' fill-rule="evenodd"':'';let g='';
+      for(const p of it.paths||[])g+=`<path d="${esc(p.d)}"${rule(p)} fill="${F}"${!it.outline&&S&&it.sw?` stroke="${S}" stroke-width="${(+it.sw)/ks}" stroke-linejoin="round"`:''}/>`;
+      if(S)for(const p of it.outline||[])g+=`<path d="${esc(p.d)}"${rule(p)} fill="${S}" stroke="transparent" stroke-width="${10/ks}"/>`;
+      return`<g ${id}${op}><g transform="${tf}">${g}</g></g>`}
+    case'triangle':case'triangleDown':case'star':case'polygon':case'hexagon':case'parallelogram':case'trapezoid':case'arrowRight':case'arrowLeft':case'chevron':case'plus':case'cylinder':case'queue':case'file':case'folder':case'document':case'documents':case'process':case'storage':case'manualInput':case'shield':case'speech':case'junction':case'or':{
+      const F=fillOf(it,'none'),S=strokeAttr(it,jamStroke),deco=shapeDeco(it);
+      return`<g ${id}${op}>${shapeUnder(it).map(d=>`<path d="${d}" fill="${F}" ${S} stroke-linejoin="round"/>`).join('')}<path d="${shapePath(it)}" fill="${F}" ${S} stroke-linejoin="round"/>${deco?`<path d="${deco}" fill="none" ${S||`stroke="${esc(it.stroke&&it.stroke!=='none'?it.stroke:'#1f1d1a')}" stroke-opacity=".35" stroke-width="1"`}/>`:''}${hasText?textBlock(it,'',defFs(it),shapeIns(it)):''}</g>`}
     case'table':{if(!it.colW)tableDims(it);let g=`<rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??6}" fill="${fillOf(it,'#fff')}" stroke="${it.stroke||'#cfc9bd'}" stroke-width="1.2"/>`;let y=it.y;
       for(let r=0;r<it.rows;r++){let x=it.x;for(let c=0;c<it.cols;c++){const cell=it.cells[r][c]||{};const cw=it.colW[c],ch=it.rowH[r];if(cell.fill)g+=`<rect x="${x}" y="${y}" width="${cw}" height="${ch}" fill="${esc(cell.fill)}"/>`;
           const ed=hidden&&editCell&&editCell.r===r&&editCell.c===c;if(!ed&&(cell.text||cell.runs))g+=textBlock({...cell,text:cell.text??(cell.runs||[]).map(x=>x.text).join(''),align:cell.align||'left',ink:cell.ink||it.ink,bold:cell.bold??(r===0&&it.header!==false)},'',cell.fs||it.fs||14,{x:x+8,y,w:cw-16,h:ch});x+=cw}y+=it.rowH[r]}
@@ -565,7 +623,7 @@ function renderProps(){
   const p=$('#props');const its=[...sel].map(byId).filter(Boolean);
   if(mode!=='jam'||!its.length||editing||(act&&act.kind!=='pan')){p.classList.remove('show');p.innerHTML='';return}
   let h='';const types=new Set(its.map(i=>i.type));
-  const hasFill=its.some(i=>'fill' in i),hasInk=its.some(i=>i.type==='pen'||i.type==='connector'||i.type==='text');
+  const hasFill=its.some(i=>'fill' in i),hasInk=its.some(i=>i.type==='pen'||i.type==='connector'||i.type==='text'||(i.type==='vector'&&i.stroke&&i.stroke!=='none'));
   const allSec=its.every(i=>i.type==='frame');
   const allHl=its.every(i=>i.type==='pen'&&i.hl),allWashi=its.every(i=>i.type==='pen'&&i.washi);
   if(allHl||allWashi){const cur=its[0].stroke;h+=(allHl?HL_INKS:WASHI).map(c=>`<span class="sw ${c===cur?'on':''}" data-ink="${c}" style="background:${c}"></span>`).join('')+'<div class="sep"></div>'+propsTail(its);p.innerHTML=h;p.classList.add('show');return}
@@ -573,6 +631,7 @@ function renderProps(){
   if(hasInk){if(h)h+='<div class="sep"></div>';const cur=its.find(i=>i.type==='text')?.ink||its.find(i=>i.stroke)?.stroke;h+=INKS.map(c=>`<span class="sw ${c===cur?'on':''}" data-ink="${c}" style="background:${c}"></span>`).join('')}
   h+='<div class="sep"></div>';
   if(its.some(i=>['sticky','rect','ellipse','diamond','text'].includes(i.type)))h+=`<button data-act="smaller" title="Smaller text">A−</button><button data-act="bigger" title="Bigger text">A+</button><button data-act="bold" title="Bold"><b>B</b></button><button data-fontpick title="Font" class="fontbtn" style="font-family:${esc(fontStack(its.find(i=>i.text!=null||i.type==='text')?.font||''))}">${esc(fontLabel(its.find(i=>i.text!=null||i.type==='text')?.font))} ▾</button><select data-weight title="Weight">${WEIGHTS.map(([w,n])=>`<option value="${w}" ${(weightOf(its[0])||400)===w?'selected':''}>${n}</option>`).join('')}</select>`;
+  {const sh=its.filter(i=>ALLSHAPES.includes(i.type));if(sh.length&&sh.length===its.length)h+=`<span class="shapepick" title="Shape">${shapeSelect(sh.every(i=>i.type===sh[0].type)?sh[0].type:'','data-jshape')}</span>`}
   if(types.has('connector'))h+=`<button data-act="dash" title="Dashed line">┄</button>`;
   if(its.length===1&&its[0].type==='table')h+=`<button data-act="trow+" title="Add row">+ Row</button><button data-act="tcol+" title="Add column">+ Col</button><button data-act="trow-" title="Remove last row">− Row</button><button data-act="tcol-" title="Remove last column">− Col</button>`;
   if(types.has('connector'))h+=`<button data-act="route" title="Line style: straight, elbow, curved">${{elbow:'⌐ Elbow',curved:'∿ Curved'}[its.find(i=>i.type==='connector').route]||'╱ Straight'}</button><button data-act="heads" title="Arrowheads">⇄</button>`;
@@ -591,7 +650,7 @@ function propsTail(its){let h='';
   h+=`<button data-act="dup" title="Duplicate"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 012-2h10"/></svg></button>`;
   h+=`<button data-act="del" title="Delete"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>`;
   return h}
-$('#props').addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();
+$('#props').addEventListener('pointerdown',e=>{if(e.target.closest('select')){e.stopPropagation();return}e.stopPropagation();e.preventDefault();
   const t=e.target.closest('[data-fill],[data-ink],[data-act]');if(!t)return;const its=[...sel].map(byId).filter(Boolean);snapshot();
   if(t.dataset.fill){its.forEach(i=>{if('fill' in i){i.fill=t.dataset.fill;lastFill[i.type==='frame'?'section':i.type]=i.fill}})}
   else if(t.dataset.ink){const c=t.dataset.ink;if(its.every(i=>i.hl))lastHl=c;else if(its.every(i=>i.washi))lastWashi=c;else lastInk=c;its.forEach(i=>{if(i.type==='text')i.ink=c;else i.stroke=c})}
@@ -670,7 +729,7 @@ function renderSides(){
   if(rightOpen&&!($('#right').contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))){const its=[...sel].map(byId).filter(Boolean);const key=JSON.stringify([its,ctx.bg,mode]);if(key!==lastRightKey){lastRightKey=key;$('#right').innerHTML=inspectorHTML(its)}}
 }
 const LICON={component:'<path d="M12 3l4 4-4 4-4-4zM12 13l4 4-4 4-4-4zM7 8l4 4-4 4-4-4zM17 8l4 4-4 4-4-4z"/>',frame:'<path d="M7 3v18M17 3v18M3 7h18M3 17h18"/>',rect:'<rect x="4" y="5" width="16" height="14"/>',ellipse:'<ellipse cx="12" cy="12" rx="8" ry="7"/>',diamond:'<path d="M12 3l9 9-9 9-9-9z"/>',text:'<path d="M5 6V4h14v2M12 4v16"/>',pen:'<path d="M4 20c4-2 6-10 16-16"/>',connector:'<path d="M5 19L19 5M12 5h7v7"/>',image:'<rect x="3" y="4" width="18" height="16"/><path d="M21 16l-5-5-9 9"/>',sticky:'<path d="M4 4h16v10l-6 6H4z"/>'};
-const layerName=i=>i.name||(i.text?String(i.text).split('\n')[0].slice(0,40):({table:'Table',emoji:i.emoji||'Stamp',code:'Code',link:'Link',triangle:'Triangle',star:'Star',polygon:'Polygon',hexagon:'Hexagon',parallelogram:'Parallelogram',arrowRight:'Arrow',arrowLeft:'Arrow',chevron:'Chevron',frame:'Frame',rect:'Rectangle',ellipse:'Ellipse',diamond:'Diamond',text:'Text',pen:'Drawing',connector:'Arrow',image:'Image',sticky:'Sticky'}[i.type]));
+const layerName=i=>i.name||(i.text?String(i.text).split('\n')[0].slice(0,40):({table:'Table',emoji:i.emoji||'Stamp',code:'Code',link:'Link',triangle:'Triangle',star:'Star',polygon:'Polygon',hexagon:'Hexagon',parallelogram:'Parallelogram',arrowRight:'Arrow',arrowLeft:'Arrow',chevron:'Chevron',frame:'Frame',rect:'Rectangle',ellipse:'Ellipse',diamond:'Diamond',text:'Text',pen:'Drawing',connector:'Arrow',image:'Image',sticky:'Sticky'}[i.type]||SHAPE_NAMES[i.type]));
 function layersHTML(){
   const L=ctx.items;const parent=new Map();
   const frames=L.filter(i=>i.type==='frame');
@@ -745,7 +804,7 @@ function inspectorHTML(its){
     if(one.type==='frame'){h+=frameExtras(one);h+=`<div class="row"><label>Name</label>${fld('','name',one.name||'Frame','text')}</div><div class="row"><label>Preset</label><div class="fld"><select data-k="preset"><option value="">Choose a size…</option>${FRAME_PRESETS.map((p,i)=>`<option value="${i}">${p[0]} ${p[1]}×${p[2]}</option>`).join('')}</select></div></div>`}
     h+=`<div class="row">${fld('X','x',num(b.x))}${fld('Y','y',num(b.y))}</div>`;
     if(one.type!=='pen')h+=`<div class="row">${fld('W','w',num(b.w))}${fld('H','h',num(b.h))}</div>`;
-    if(['rect','ellipse','diamond',...SHAPES].includes(one.type))h+=`<div class="row"><label>Shape</label><div class="fld"><select data-k="stype">${['rect','ellipse','diamond',...SHAPES].map(t=>`<option value="${t}" ${one.type===t?'selected':''}>${{rect:'Rectangle',ellipse:'Ellipse',diamond:'Diamond',triangle:'Triangle',star:'Star',polygon:'Polygon',hexagon:'Hexagon',parallelogram:'Parallelogram',arrowRight:'Arrow right',arrowLeft:'Arrow left',chevron:'Chevron'}[t]}</option>`).join('')}</select></div></div>`;
+    if(ALLSHAPES.includes(one.type))h+=`<div class="row"><label>Shape</label><div class="fld">${shapeSelect(one.type)}</div></div>`;
     if(one.type==='star'||one.type==='polygon')h+=`<div class="row">${fld(one.type==='star'?'✦':'⬡',one.type==='star'?'points':'sides',one.type==='star'?(one.points||5):(one.sides||6),'number','min="3" max="24"')}</div>`;
     h+=`<div class="row">${fld('↻','rot',one.rot||0,'number','title="Rotation (degrees)"')}<button data-act="shadow" class="${one.shadow?'on':''}" style="height:32px">Shadow</button></div>`;
     if(['rect','frame','image'].includes(one.type))h+=`<div class="row">${fld('◜','r',one.r??(mode==='jam'&&one.type==='rect'?10:0),'number','min="0" title="Corner radius"')}${fld('%','op',Math.round((one.op??1)*100),'number','min="0" max="100" title="Opacity"')}</div>`;
@@ -755,11 +814,11 @@ function inspectorHTML(its){
   if(one&&one.type==='frame'&&mode==='design')h+=layoutHTML(one);
   if(one&&one.type!=='frame'&&mode==='design')h+=`<div class="btnrow"><button data-act="wrap">Frame selection</button><button data-act="component">❖ Make component</button></div>`;
   if(!one&&mode==='design'&&its.length>1)h+=`<div class="btnrow"><button data-act="wrap">Frame selection</button><button data-act="wrap-layout">⇶ Wrap in auto layout</button><button data-act="component">❖ Make component</button></div>`;
-  const fillable=its.filter(i=>['frame','rect','ellipse','diamond','sticky','table','code',...SHAPES].includes(i.type));
-  const strokable=its.filter(i=>['frame','rect','ellipse','diamond','pen','connector','table',...SHAPES].includes(i.type));
+  const fillable=its.filter(i=>['frame','sticky','table','code',...ALLSHAPES].includes(i.type)||(i.type==='vector'&&(i.paths||[]).length));
+  const strokable=its.filter(i=>['frame','pen','connector','table','vector',...ALLSHAPES].includes(i.type));
   if(fillable.length||strokable.length){h+='<div class="sec"><h5>Fill &amp; stroke</h5>';
     if(fillable.length)h+=colorRow('Fill','fill',fillable[0].fill||'none');
-    if(strokable.length){const s0=strokable[0];const sv=s0.stroke===undefined?(mode==='jam'?'#1f1d1a':'none'):s0.stroke;h+=colorRow('Stroke','stroke',sv);h+=`<div class="row"><label>Weight</label>${fld('','sw',s0.sw??(s0.type==='connector'?2.5:s0.type==='pen'?3:2),'number','min="0" step="0.5"')}</div>`}
+    if(strokable.length){const s0=strokable[0];const sv=s0.stroke===undefined?(mode==='jam'?'#1f1d1a':'none'):s0.stroke;h+=colorRow('Stroke','stroke',sv);if(!(s0.type==='vector'&&s0.outline))h+=`<div class="row"><label>Weight</label>${fld('','sw',s0.sw??(s0.type==='connector'?2.5:s0.type==='pen'?3:2),'number','min="0" step="0.5"')}</div>`}
     if(its.some(i=>i.type==='connector')){const c0=its.find(i=>i.type==='connector');h+=`<div class="btnrow"><button data-act="dash" class="${c0.dash?'on':''}">Dashed</button><button data-act="route">${{elbow:'Elbow',curved:'Curved'}[c0.route]||'Straight'}</button><button data-act="heads">Arrowheads ⇄</button></div>`}
     else if(strokable.length)h+=`<div class="btnrow"><button data-act="sdash" class="${strokable[0].dash?'on':''}">Dashed outline</button></div>`;
     h+='</div>'}
@@ -792,11 +851,11 @@ function inspInput(e,commit){const inp=e.target;const k=inp.dataset.k;if(!k)retu
     else if(k==='name')it.name=v;
     else if(k==='rot'){const n=parseFloat(v);if(!isNaN(n))it.rot=((n%360)+360)%360||undefined}
     else if(k==='points'||k==='sides'){const n=parseInt(v);if(n>=3)it[k]=Math.min(24,n)}
-    else if(k==='stype'){if(['rect','ellipse','diamond',...SHAPES].includes(it.type))it.type=v}
+    else if(k==='stype'){if(ALLSHAPES.includes(it.type)&&ALLSHAPES.includes(v))it.type=v}
     else if((k==='lgap'||k==='lpad')&&it.layout){const n=parseFloat(v);if(!isNaN(n))it.layout[k==='lgap'?'gap':'pad']=Math.max(0,n)}
     else if(k==='font'){it.font=v||undefined;if(it.type==='text')fitText(it)}
-    else if(k==='fill'){if('fill' in it||['frame','rect','ellipse','diamond','table','code',...SHAPES].includes(it.type))it.fill=v}
-    else if(k==='stroke'){if(['frame','rect','ellipse','diamond','pen','connector','table',...SHAPES].includes(it.type))it.stroke=v}
+    else if(k==='fill'){if('fill' in it||['frame','table','code',...ALLSHAPES].includes(it.type))it.fill=v}
+    else if(k==='stroke'){if(['frame','pen','connector','table','vector',...ALLSHAPES].includes(it.type))it.stroke=v}
     else if(k==='ink')it.ink=v;
   }
   if(commit){dropSnapshotIfSame();save()}
@@ -859,7 +918,7 @@ $('#tools').addEventListener('click',e=>{const b=e.target.closest('[data-tool]')
 function setTool(t){if(!MODE_TOOLS[mode].includes(t))t='select';tool=t;document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('on',b.dataset.tool===t));stage.style.cursor=t==='hand'?'grab':t==='select'?'default':'crosshair'}
 
 /* ---------- eraser, links, groups, lock ---------- */
-function eraseAt(x,y){for(const el of document.elementsFromPoint(x,y)){const g=el.closest&&el.closest('#world [data-id]');if(!g)continue;const it=byId(g.dataset.id);if(it&&it.type==='pen'&&!it.locked){ctx.items=ctx.items.filter(i=>i!==it);sel.delete(it.id);act&&(act.hit=true);render()}}}
+function eraseAt(x,y){for(const el of document.elementsFromPoint(x,y)){const g=el.closest&&el.closest('#world [data-id]');if(!g)continue;const it=byId(g.dataset.id);if(it&&(it.type==='pen'||(it.type==='vector'&&!(it.paths||[]).length))&&!it.locked){ctx.items=ctx.items.filter(i=>i!==it);sel.delete(it.id);act&&(act.hit=true);render()}}}
 function addLink(u,at){const url=safeUrl(u);if(url==='about:blank'){toast('That doesn’t look like a web link');return}snapshot();const it={id:uid(),type:'link',url,title:'',x:at.x-170,y:at.y-46,w:340,h:92};ctx.items.push(it);sel=new Set([it.id]);save();render()}
 function openLink(it){const u=safeUrl(it.url);if(u!=='about:blank')window.open(u,'_blank','noopener')}
 function expandGroups(set){const gs=new Set();for(const id of set){const it=byId(id);if(it&&it.g)gs.add(it.g)}if(!gs.size)return set;const out=new Set(set);for(const it of ctx.items)if(it.g&&gs.has(it.g))out.add(it.id);return out}
