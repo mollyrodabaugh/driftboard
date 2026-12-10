@@ -74,20 +74,60 @@ const knownAssets=new Set(),assetURL=new Map(),assetLoads=new Map(),urlToAsset=n
 const isAsset=v=>typeof v==='string'&&ASSET_RE.test(v);
 function loadAsset(n){if(assetURL.has(n))return Promise.resolve(assetURL.get(n));if(!assetLoads.has(n))assetLoads.set(n,DB.get('asset:'+n).then(b=>{if(!b)return'';const u=URL.createObjectURL(b);assetURL.set(n,u);urlToAsset.set(u,n);assetsArrived();return u}).catch(()=>''));return assetLoads.get(n)}
 let arriveT=0;function assetsArrived(){if(arriveT)return;arriveT=setTimeout(()=>{arriveT=0;if(file&&S.active!=='home')render();if($('#player').classList.contains('show'))showPlay(0)},30)}
-// Far-zoom previews: a raster image drawn smaller than THUMB_AT screen px uses a ≤1024px preview ('thumb:<name>');
-// up close, in the player and in exports the original file is used.
-const THUMB=1024,THUMB_AT=900;const thumbURL=new Map(),thumbLoads=new Map();let lodZ=0;
-async function makeThumb(blob){const bm=await createImageBitmap(blob);const s=THUMB/Math.max(bm.width,bm.height);if(s>=1){bm.close();return'orig'}
-  const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bm.width*s));c.height=Math.max(1,Math.round(bm.height*s));c.getContext('2d').drawImage(bm,0,0,c.width,c.height);bm.close();
-  return new Promise(r=>c.toBlob(b=>r(b||'orig'),'image/webp',.88))}
-function thumbOf(n){if(thumbURL.has(n))return thumbURL.get(n);
-  if(!thumbLoads.has(n))thumbLoads.set(n,(async()=>{let b=await DB.get('thumb:'+n);if(!b){const o=await DB.get('asset:'+n);if(!o)return'';b=await makeThumb(o);await DB.batch([['thumb:'+n,b]])}
-    const u=b==='orig'?await loadAsset(n):URL.createObjectURL(b);thumbURL.set(n,u);assetsArrived();return u})().catch(e=>{console.warn('preview failed',n,e);thumbURL.set(n,null);return''}));
-  return''}
+/* Far-zoom previews. Each raster image gets two small copies, made once off the main thread and kept in IndexedDB:
+   'mini:<name>' (≤192px) for images a few dozen px on screen, 'thumb:<name>' (≤1024px) for mid sizes.
+   Up close, in the player and in exports the original file is used. Previews never replace the original. */
+const THUMB=1024,THUMB_AT=900,MINI=192,MINI_AT=150;let lodZ=0;
+const prevURL={thumb:new Map(),mini:new Map()};const prevHave={thumb:null,mini:null};
+const prevQ=[];const prevJobs=new Map();let prevRunning=0;const PREV_PAR=Math.max(2,Math.min(6,(navigator.hardwareConcurrency||4)-2));
+// worker: decode once, then post each size as soon as it is ready (smallest first). JPEG sources stay JPEG (no alpha, much faster to encode).
+const PREV_WORKER=`self.onmessage=async e=>{const {id,blob,sizes}=e.data;try{const bm=await createImageBitmap(blob);const W=bm.width,H=bm.height;const jpg=/jpe?g/.test(blob.type);
+  for(const s of sizes){const k=s/Math.max(W,H);if(k>=1){self.postMessage({id,s,b:'orig'});continue}const w=Math.max(1,Math.round(W*k)),h=Math.max(1,Math.round(H*k));
+    const r=await createImageBitmap(bm,{resizeWidth:w,resizeHeight:h,resizeQuality:'high'});const c=new OffscreenCanvas(w,h);c.getContext('2d').drawImage(r,0,0);r.close();
+    self.postMessage({id,s,b:await c.convertToBlob(jpg?{type:'image/jpeg',quality:.88}:{type:'image/webp',quality:s<=256?.8:.9})})}bm.close();self.postMessage({id,done:true})}catch(err){self.postMessage({id,err:String(err&&err.message||err)})}}`;
+let prevWorkers=null;
+function prevWorker(){if(prevWorkers===null){prevWorkers=[];try{if(typeof OffscreenCanvas!=='undefined'){const u=URL.createObjectURL(new Blob([PREV_WORKER],{type:'text/javascript'}));for(let i=0;i<PREV_PAR;i++){const w=new Worker(u);w.busy=false;w.cb=new Map();w.onmessage=e=>{const f=w.cb.get(e.data.id);if(f)f(e.data)};w.onerror=()=>{w.dead=true;prevWorkers.splice(prevWorkers.indexOf(w)>>>0,1);for(const f of [...w.cb.values()])f({err:'worker'});w.cb.clear()};prevWorkers.push(w)}}}catch(e){prevWorkers=[]}}
+  return prevWorkers.find(w=>!w.busy)||null}
+// shrink one blob to the given sizes (smallest first); onSize(size, Blob|'orig') is called as each one is ready
+async function shrinkBlob(blob,sizes,onSize){const w=prevWorker();sizes=[...sizes].sort((a,b)=>a-b);
+  if(w){w.busy=true;const id=Math.random().toString(36).slice(2);
+    try{await new Promise((res,rej)=>{if(w.dead)return rej(new Error('worker'));let ch=Promise.resolve();w.cb.set(id,d=>{if(d.err){w.cb.delete(id);rej(new Error(d.err))}else if(d.done){w.cb.delete(id);ch.then(res,rej)}else ch=ch.then(()=>onSize(d.s,d.b))});w.postMessage({id,blob,sizes})})}
+    catch(e){if(!w.dead)throw e;return shrinkBlob(blob,sizes,onSize)}finally{w.busy=false}return}
+  const bm=await createImageBitmap(blob);const jpg=/jpe?g/.test(blob.type);
+  try{for(const s of sizes){const k=s/Math.max(bm.width,bm.height);if(k>=1){await onSize(s,'orig');continue}const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bm.width*k));c.height=Math.max(1,Math.round(bm.height*k));
+    const g=c.getContext('2d');g.imageSmoothingQuality='high';g.drawImage(bm,0,0,c.width,c.height);await onSize(s,await new Promise(r=>c.toBlob(b=>r(b||'orig'),jpg?'image/jpeg':'image/webp',jpg?.88:s<=256?.8:.9)))}}finally{bm.close()}}
+const prevKey=(tier,n)=>tier+':'+n;
+let haveP=null;const haveWait=new Set();
+function loadHave(){return haveP||(haveP=loadHave0())}
+async function loadHave0(){if(!prevHave.thumb){const [a,b]=await Promise.all([DB.keys('thumb:'),DB.keys('mini:')]);prevHave.thumb=new Set(a.map(k=>k.slice(6)));prevHave.mini=new Set(b.map(k=>k.slice(5)))}}
+// make (or read) the previews of asset n; resolves when both tiers are known
+function ensurePreview(n,urgent,tier){if(!prevHave.mini){if(!haveWait.has(n)){haveWait.add(n);loadHave().then(()=>{haveWait.delete(n);ensurePreview(n,urgent,tier)})}return loadHave()}
+  if(prevHave.mini&&prevHave.mini.has(n)&&prevHave.thumb.has(n)&&!prevJobs.has(n)){const j={n,urgent:true,only:tier};j.p=runPrev(j).catch(()=>{}).finally(()=>prevJobs.delete(n));prevJobs.set(n,j);return j.p}
+  let j=prevJobs.get(n);if(j){if(urgent&&!j.urgent){j.urgent=true;const i=prevQ.indexOf(j);if(i>=0){prevQ.splice(i,1);prevQ.push(j)}}return j.p}
+  j={n,urgent:!!urgent};j.p=new Promise(r=>j.done=r);prevJobs.set(n,j);if(urgent)prevQ.push(j);else prevQ.unshift(j);pumpPrev();return j.p}
+function pumpPrev(){while(prevRunning<PREV_PAR&&prevQ.length){const j=prevQ.pop();prevRunning++;runPrev(j).catch(e=>{console.warn('preview failed',j.n,e);prevURL.thumb.set(j.n,null);prevURL.mini.set(j.n,null)}).finally(()=>{prevRunning--;j.done();pumpPrev()})}}
+async function runPrev(j){const n=j.n;await loadHave();
+  const urlFor=async(tier,b)=>b==='orig'?await loadAsset(n):URL.createObjectURL(b);
+  let need=[];for(const t of j.only?[j.only]:['mini','thumb'])if(!prevURL[t].has(n)){if(prevHave[t].has(n)){const b=await DB.get(prevKey(t,n));if(b){prevURL[t].set(n,await urlFor(t,b));continue}}need.push(t)}
+  if(need.length){// shrink from the existing 1024 preview when only the mini is missing, else from the original
+    let src=null;if(need.length===1&&need[0]==='mini'){const tb=await DB.get(prevKey('thumb',n));if(tb&&tb!=='orig')src=tb}
+    if(!src)src=await DB.get('asset:'+n);if(!src){need.forEach(t=>prevURL[t].set(n,null));return}
+    await shrinkBlob(src,need.map(t=>t==='mini'?MINI:THUMB),async(size,b)=>{const t=size===MINI?'mini':'thumb';prevURL[t].set(n,await urlFor(t,b));assetsArrived();
+      await DB.batch([[prevKey(t,n),b]]);prevHave[t].add(n)})}
+  assetsArrived()}
+// queue previews for every image of a board in the background, so zooming out later is instant
+let prefetchT=0;
+function prefetchPreviews(f){clearTimeout(prefetchT);prefetchT=setTimeout(async()=>{await loadHave();const ns=new Set();imageRefs(f,(it,k)=>{const v=it[k];if(isAsset(v)){const n=v.slice(7);if(!/\.(svg|gif)$/.test(n)&&!(prevHave.mini.has(n)&&prevHave.thumb.has(n)))ns.add(n)}});
+  for(const n of ns)ensurePreview(n,false)},1500)}
 // the href to draw for a src ('' while an asset is still loading or is missing). px = drawn size on screen, 0 = full quality
-function srcOf(v,px){if(!v)return'';if(!isAsset(v))return v;if(noAssets)return'';const n=v.slice(7);
-  if(px&&px<THUMB_AT&&!/\.(svg|gif)$/.test(n)){const t=thumbOf(n);if(t)return t;if(thumbURL.get(n)!==null)return assetURL.get(n)||''}
-  return assetURL.get(n)||(loadAsset(n),thumbURL.get(n)||'')}
+let thumbImgs=null;// asset name → data: URL of its mini preview, while a Home card is being drawn
+function srcOf(v,px){if(!v)return'';if(!isAsset(v))return v;if(noAssets)return thumbImgs&&thumbImgs.get(v.slice(7))||'';const n=v.slice(7);
+  const m=prevURL.mini.get(n),t=prevURL.thumb.get(n),o=assetURL.get(n);
+  if(px&&px<THUMB_AT&&!/\.(svg|gif)$/.test(n)){
+    const tier=px<MINI_AT?'mini':'thumb';if((tier==='mini'?m:t)===undefined)ensurePreview(n,true,tier);
+    if(px<MINI_AT)return m||t||o||'';
+    return t||o||(t===null?(loadAsset(n),''):m||'')}
+  return o||(loadAsset(n),t||m||'')}
 async function sha1Hex(buf){const d=await crypto.subtle.digest('SHA-1',buf);return[...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 // store a Blob as an asset (de-duplicated); returns its src 'assets/<name>'
 async function storeAsset(blob,nameHint){const base=(nameHint||'').split('/').pop().toLowerCase();const hx=base.split('.').pop();
@@ -118,7 +158,7 @@ async function ensureAssets(f){const ns=new Set();imageRefs(f,(it,k)=>{if(isAsse
 async function inlineAssets(str){const urls=[...new Set(str.match(/blob:[^"'\s)<>]+/g)||[])];for(const u of urls){const n=urlToAsset.get(u);if(!n)continue;const b=await DB.get('asset:'+n);if(b)str=str.split(u).join(await blobToDataURL(b))}return str}
 async function gcAssets(){const used=new Set();for(const f of S.files)imageRefs(f,(it,k)=>{if(isAsset(it[k]))used.add(it[k].slice(7))});
   const keys=await DB.keys('asset:');keys.forEach(k=>knownAssets.add(k.slice(6)));const dead=keys.filter(k=>!used.has(k.slice(6)));
-  const deadT=(await DB.keys('thumb:')).filter(k=>!used.has(k.slice(6)));if(dead.length||deadT.length){await DB.batch([],[...dead,...deadT]);dead.forEach(k=>knownAssets.delete(k.slice(6)))}}
+  const deadT=[...(await DB.keys('thumb:')).filter(k=>!used.has(k.slice(6))),...(await DB.keys('mini:')).filter(k=>!used.has(k.slice(5)))];if(dead.length||deadT.length){await DB.batch([],[...dead,...deadT]);dead.forEach(k=>knownAssets.delete(k.slice(6)))}}
 /* --- zip (backups with an assets/ folder) --- */
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(u8){let c=~0;for(let i=0;i<u8.length;i++)c=CRC_T[(c^u8[i])&255]^(c>>>8);return(~c)>>>0}
@@ -1252,7 +1292,7 @@ function openFile(id){endEdit();stopZoom();if(file&&S.active!=='home')file.view=
   sel.clear();updUndo();lastLeftKey=lastRightKey='';
   document.title=file.name+' · Driftboard';
   if(file.view)view={...file.view};else{view={x:innerWidth/2,y:innerHeight/2,z:1};requestAnimationFrame(fit)}
-  renderTabs();save();render()}
+  renderTabs();save();render();prefetchPreviews(file)}
 function goHome(){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
 function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;if(S.active===id&&file){file.view={...view}}S.open.splice(i,1);
   if(S.active===id){const next=S.open[i]||S.open[i-1];if(next)openFile(next);else goHome()}else renderTabs();persist()}
@@ -1280,20 +1320,32 @@ const thumbCache=new Map();
 // Home card previews: each board is drawn once into a small picture (kept in IndexedDB as 'bthumb:<id>'),
 // so Home shows plain <img>s instead of thousands of live SVG nodes per card.
 const TH_W=640,TH_H=400;let thumbCss=null;const thumbQ=[],thumbQd=new Set();let thumbBusy=false;
-function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return`<img src="${thumbCache.get(key)}" alt="" draggable="false">`;
-  if(!thumbQd.has(f.id)){thumbQd.add(f.id);thumbQ.push(f)}if(!thumbBusy)setTimeout(thumbWork,0);
-  return`<img data-thumb="${f.id}" alt="" draggable="false" style="visibility:hidden">`}
+// Card pictures include the board's images (from their small 'mini:' previews). Until those exist the card is drawn
+// without them, and it is redrawn once the previews are made in the background.
+const THUMB_IMG_MAX=1500;
+function thumbSVG(f){const key=f.id+':'+f.updated;if(thumbCache.has(key))return`<img data-tid="${f.id}" src="${thumbCache.get(key)}" alt="" draggable="false">`;
+  queueThumb(f);return`<img data-tid="${f.id}" data-thumb="${f.id}" alt="" draggable="false" style="visibility:hidden">`}
+function queueThumb(f){if(!thumbQd.has(f.id)){thumbQd.add(f.id);thumbQ.push(f)}if(!thumbBusy)setTimeout(thumbWork,0)}
+function boardImageNames(f){const ns=new Set();imageRefs(f,(it,k)=>{const v=it[k];if(isAsset(v)&&!/\.(svg|gif)$/.test(v))ns.add(v.slice(7))});return[...ns]}
+const thumbUpgrading=new Set();
+function upgradeThumbLater(f,names){if(thumbUpgrading.has(f.id))return;thumbUpgrading.add(f.id);
+  Promise.all(names.map(n=>ensurePreview(n,false))).then(()=>{thumbUpgrading.delete(f.id);if(!S.files.includes(f))return;thumbCache.delete(f.id+':'+f.updated);queueThumb(f)})}
 function boardSVG(f){const m=mode;mode=f.kind;noAssets=true;zFile=f;
   try{let vb=null,body='';if(f.kind==='present'){const s=f.slides[0];vb={x:0,y:0,w:SLIDE.w,h:SLIDE.h};body=`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`}
     else{const its=f.items;const r=withItems(its,()=>union(its));if(r){const pad=Math.max(r.w,r.h)*.06+10;vb={x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2};body=sceneSVG(its)}}
     if(!vb)return null;if(thumbCss==null)thumbCss=exportCss();const sc=Math.min(TH_W/vb.w,TH_H/vb.h);const W=Math.max(1,Math.round(vb.w*sc)),H=Math.max(1,Math.round(vb.h*sc));
     return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
   finally{mode=m;noAssets=false;zFile=null}}
-async function makeBoardThumb(f){const key=f.id+':'+f.updated;
-  const rec=await DB.get('bthumb:'+f.id).catch(()=>null);if(rec&&rec.u===f.updated&&rec.b)return URL.createObjectURL(rec.b);
-  const d=boardSVG(f);if(!d)return'';const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
+async function makeBoardThumb(f){const key=f.id+':'+f.updated;await loadHave();
+  let names=boardImageNames(f);if(names.length>THUMB_IMG_MAX)names=[];const ready=names.every(n=>prevHave.mini.has(n));
+  const rec=await DB.get('bthumb:'+f.id).catch(()=>null);
+  if(rec&&rec.u===f.updated&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);return URL.createObjectURL(rec.b)}
+  let img=false;if(names.length&&ready){const bs=await DB.getMany(names.map(n=>'mini:'+n));thumbImgs=new Map();
+    for(let i=0;i<names.length;i++){let b=bs[i];if(b==='orig')b=await DB.get('asset:'+names[i]);if(b)thumbImgs.set(names[i],await blobToDataURL(b))}img=true}
+  else if(names.length)upgradeThumbLater(f,names);
+  let d;try{d=boardSVG(f)}finally{thumbImgs=null}if(!d)return'';const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
   const c=document.createElement('canvas');c.width=d.W;c.height=d.H;c.getContext('2d').drawImage(im,0,0,d.W,d.H);
-  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(f.id+':'+f.updated===key)DB.batch([['bthumb:'+f.id,{u:f.updated,b}]]).catch(()=>{});return URL.createObjectURL(b)}
+  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(f.id+':'+f.updated===key)DB.batch([['bthumb:'+f.id,{u:f.updated,b,img}]]).catch(()=>{});return URL.createObjectURL(b)}
 async function thumbWork(){if(thumbBusy)return;thumbBusy=true;
   try{while(thumbQ.length){// cards on screen first
       let i=thumbQ.findIndex(f=>{const el=document.querySelector(`img[data-thumb="${f.id}"]`);if(!el)return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});if(i<0)i=0;
@@ -1301,7 +1353,7 @@ async function thumbWork(){if(thumbBusy)return;thumbBusy=true;
       let u='';try{u=await makeBoardThumb(f)}catch(e){console.warn('preview',f.name,e)}
       for(const k of [...thumbCache.keys()])if(k.startsWith(f.id+':')){const o=thumbCache.get(k);if(o)URL.revokeObjectURL(o);thumbCache.delete(k)}
       thumbCache.set(key,u);
-      for(const el of document.querySelectorAll(`img[data-thumb="${f.id}"]`)){if(u){el.src=u;el.style.visibility=''}el.removeAttribute('data-thumb')}
+      for(const el of document.querySelectorAll(`img[data-tid="${f.id}"]`)){if(u){el.src=u;el.style.visibility=''}el.removeAttribute('data-thumb')}
       await new Promise(r=>setTimeout(r,0))}}
   finally{thumbBusy=false}}
 function ago(t){const s=(Date.now()-t)/1000;if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';if(s<86400*7)return Math.floor(s/86400)+' d ago';return new Date(t).toLocaleDateString()}
