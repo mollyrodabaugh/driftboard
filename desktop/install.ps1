@@ -28,7 +28,7 @@ Start-Process cmd -ArgumentList '/c timeout 2 & rmdir /s /q "$dest"' -WindowStyl
 $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Driftboard'
 New-Item -Path $k -Force | Out-Null
 Set-ItemProperty $k DisplayName 'Driftboard'
-Set-ItemProperty $k DisplayVersion '1.4.0'
+Set-ItemProperty $k DisplayVersion '1.6.0'
 Set-ItemProperty $k Publisher 'Molly'
 Set-ItemProperty $k DisplayIcon $icon
 Set-ItemProperty $k InstallLocation $dest

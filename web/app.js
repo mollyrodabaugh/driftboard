@@ -1737,9 +1737,15 @@ function starterFile(kind){
 if(window.driftNative)document.body.classList.add('native');
 if(window.driftNative)loadLocalFonts().then(()=>{if(ctx)render()});
 // desktop: an update was downloaded in the background; it applies on the next start
-if(window.driftNative&&driftNative.onUpdateReady)driftNative.onUpdateReady(v=>{let bar=document.getElementById('updBar');if(!bar){bar=document.createElement('div');bar.id='updBar';document.body.appendChild(bar)}
+const UPD={shown:null,later:null};
+function showUpdate(v){if(!v||UPD.later===v||UPD.shown===v&&$('#updBar'))return;UPD.shown=v;let bar=document.getElementById('updBar');if(!bar){bar=document.createElement('div');bar.id='updBar';document.body.appendChild(bar)}
   bar.innerHTML=`<span>Driftboard ${esc(v)} is ready.</span><button id="updNow">Restart now</button><button id="updLater">Later</button>`;
-  $('#updNow').onclick=async()=>{clearTimeout(saveT);await persist();driftNative.restart()};$('#updLater').onclick=()=>bar.remove()});
+  $('#updNow').onclick=async()=>{clearTimeout(saveT);await persist();driftNative.restart()};$('#updLater').onclick=()=>{UPD.later=v;bar.remove()}}
+// ask the shell whether an update is waiting (and, on 1.6+ shells, to look for a new one); runs at start, on focus and every few minutes
+function pollUpdate(){if(!window.driftNative)return;const p=driftNative.checkUpdates?driftNative.checkUpdates():Promise.resolve();
+  p.catch(()=>{}).then(()=>driftNative.versions&&driftNative.versions()).then(x=>{if(x&&x.pending)showUpdate(x.pending)}).catch(()=>{})}
+if(window.driftNative){if(driftNative.onUpdateReady)driftNative.onUpdateReady(v=>showUpdate(v));
+  pollUpdate();setInterval(pollUpdate,2*60*1000);addEventListener('focus',pollUpdate);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollUpdate()})}
 (async()=>{
   try{await DB.open();const st=await loadState();if(st){S=st;if(st._legacy){delete S._legacy;await persist();await DB.batch([],['state'])}}
   }catch(e){toast('Storage unavailable: your work will not be saved')}
