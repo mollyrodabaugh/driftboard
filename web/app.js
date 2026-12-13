@@ -385,7 +385,7 @@ function instanceTree(inst){const cf=compFind(inst.instanceOf);const m=cf&&cf.m;
   const key=JSON.stringify([inst.x,inst.y,inst.w,inst.h,inst.ov||0,m,sub,ed,mode]);const c=instCache.get(inst.id);if(c&&c.key===key)return c.t;
   const kids=sub.map(clone);const ov=inst.ov||{};
   for(const k of kids){const o=ov[k.id];if(o){for(const p of OV_KEYS)if(o[p]!==undefined)k[p]=o[p];if(o.text!==undefined&&o.runs===undefined)delete k.runs;
-      if(k.type==='text'&&(o.text!==undefined||o.fs!==undefined||o.font!==undefined||o.weight!==undefined))try{fitText(k)}catch(e){}}
+      if(o.h!==undefined)k.h=o.h;else if(k.type==='text'&&(o.text!==undefined||o.fs!==undefined||o.font!==undefined||o.weight!==undefined))try{fitText(k)}catch(e){}}
     if(k.id===ed)k.text=''}
   const fr={...clone(m),id:m.id};delete fr.component;
   const t=withItems([fr,...kids],()=>{const dx=inst.x-m.x,dy=inst.y-m.y;
@@ -1418,7 +1418,7 @@ function withFrameKids(its){const out=[...its];const ids=new Set(its.map(i=>i.id
 function dupInPlace(dx=0,dy=0){const src=withFrameKids([...sel].map(byId).filter(Boolean));const n=copyItems(src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector')),dx,dy);const ordered=src.filter(i=>i.type!=='connector').concat(src.filter(i=>i.type==='connector'));ctx.items.push(...n);sel=new Set(n.filter((_,k)=>sel.has(ordered[k].id)).map(i=>i.id))}
 function dupSel(){const its=withFrameKids([...sel].map(byId).filter(Boolean));const fr=its.filter(i=>i.type==='frame');dupInPlace(fr.length?union(fr).w+80:24,fr.length?0:24)}
 function measureText(it){const d=document.createElement('div');d.className='txt plain';d.style.cssText=`position:absolute;visibility:hidden;width:${it.w}px;font-size:${defFs(it)}px;${fontCSS(it)}${it.italic?'font-style:italic;':''}${typoCSS(it)}height:auto`;if((it.runs&&it.runs.length)||(+it.ps>0&&String(it.text||'').includes('\n'))||(Array.isArray(it.lines)&&it.lines.some(Boolean)))d.innerHTML=paraHTML(it)+'​';else d.textContent=(it.text||' ')+'​';document.body.appendChild(d);const h=d.scrollHeight;d.remove();return h}
-function fitText(it){const cy=it.y+(it.h||0)/2;it.h=Math.max(measureText(it),defFs(it)*1.3);if(it.rot)it.y=cy-it.h/2}
+function fitText(it){if(it.autosize==='none'&&it.h>0)return;const cy=it.y+(it.h||0)/2;it.h=Math.max(measureText(it),defFs(it)*1.3);if(it.rot)it.y=cy-it.h/2}
 
 /* ---------- text editing ---------- */
 let editing=null;
@@ -2200,7 +2200,7 @@ async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total
     try{const d=JSON.parse(await B.text());let arr=d.files||(d.boards?d.boards.map(b=>({...b,kind:'jam'})):d.board?[{...d.board,kind:'jam'}]:null);if(!arr||!arr.length)throw new Error('not a Driftboard file');
       for(const fo of (d.folders||[]))if(!folderById(fo.id))S.folders.push({...fo});
       let dirFolder;const getDirFolder=()=>{if(dirFolder===undefined){const before=new Set(S.folders.map(x=>x.id));dirFolder=B.dirParts.length?ensureFolderPath(B.dirParts,homeView.folder):null;S.folders.forEach(x=>{if(!before.has(x.id))madeFolders.add(x.id)})}return dirFolder};
-      for(const b of arr){
+      for(const b of arr){const reps=Array.isArray(b.replaces)?b.replaces:[];delete b.replaces;
         // same id as a board already here: replace it if it hasn't been edited since it was imported, otherwise keep both
         const ex=b.id?S.files.find(x=>x.id===b.id):null;let replaceAt=-1;
         if(ex){if(!ex.importHash||contentHash(ex)===ex.importHash)replaceAt=S.files.indexOf(ex);else{b.id=uid();b.name=(b.name||'Untitled')+' (re-imported)';st.kept++}}
@@ -2211,7 +2211,10 @@ async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total
         if(b.folder&&!folderById(b.folder))b.folder=null;if(!b.folder)b.folder=getDirFolder();
         if(!b.id)b.id=uid();b.importHash=contentHash(b);
         if(replaceAt>=0){if(!B.dirParts.length)b.folder=ex.folder;S.files[replaceAt]=b;dirtyIds.add(b.id);histMap.delete(b.id);(ex.slides||[]).forEach(sl=>histMap.delete(sl.id));if(file===ex)st.reopen=b.id;st.replaced++}
-        else{S.files.push(b);st.n++}lastId=b.id}
+        else{S.files.push(b);st.n++}lastId=b.id
+        // boards this one supersedes (e.g. one board per Figma page, now pages of one file): drop them unless edited here
+        for(const rid of reps){const o=S.files.find(x=>x.id===rid);if(!o||o===b)continue;if(o.importHash&&contentHash(o)!==o.importHash)continue;
+          S.files.splice(S.files.indexOf(o),1);S.open=S.open.filter(x=>x!==rid);if(S.active===rid)S.active='home';histMap.delete(rid);st.merged=(st.merged||0)+1}}
       await persist();if(S.active==='home')renderHome()}catch(err){st.bad++;badNames.push(B.f.name.split('/').pop());console.warn('import failed',B.f.name,err)}}
   st.i=boards.length;
   const took=ipTime(Date.now()-IP.start);

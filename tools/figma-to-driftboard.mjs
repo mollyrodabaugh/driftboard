@@ -9,7 +9,8 @@ const WORK = process.argv[2] || path.join(process.env.USERPROFILE || '.', 'Docum
 const args = process.argv.slice(3);
 const ONLY = (() => { const i = args.indexOf('--only'); return i >= 0 ? new Set(args[i + 1].split(',')) : null; })();
 const LIMIT = (() => { const i = args.indexOf('--limit'); return i >= 0 ? +args[i + 1] : Infinity; })();
-const FORCE = args.includes('--force') || args.includes('--affected');
+const FORCE = args.includes('--force') || args.includes('--affected') || args.includes('--design');
+const DESIGN_ONLY = args.includes('--design'); // re-convert only Figma Design files (components, auto layout, pages, styles)
 const AFFECTED = args.includes('--affected'); // re-convert only boards that use clipping, masks, per-corner radii, crops, blends or nested frames
 const TOKEN = fs.readFileSync(path.join(WORK, 'figma-token.txt'), 'utf8').trim();
 const OUT = process.env.DRIFT_OUT || path.join(WORK, 'Driftboard boards');
@@ -252,7 +253,7 @@ function textItems(n, mk) {
 function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
   const items = []; const { fileKey, kind } = ctx;
   const st = { parent: null, maskBy: null, flip: false };
-  const mk = (type, box, n) => { const o = { id: idOf(fileKey, n ? n.id : ctx.nextId()), type, x: R(box.x - origin.x), y: R(box.y - origin.y), w: R(box.width ?? box.w), h: R(box.height ?? box.h) }; if (n && n.opacity !== undefined && n.opacity < 1) o.op = R(n.opacity); if (n && isRotated(n)) o.rot = rotDeg(n); if (ctx.group) o.g = ctx.group; if (n && n.locked) o.locked = true; if (st.parent) o.parent = st.parent; if (st.maskBy) o.maskBy = st.maskBy; if (n && BLEND[n.blendMode]) o.blend = BLEND[n.blendMode]; if (n && flipOf(n)) { o.flipX = true; const t = n.relativeTransform; if (t) { const r = Math.round(Math.atan2(-t[1][0], -t[0][0]) * 1800 / Math.PI) / 10; if (Math.abs(r) > 0.05 && Math.abs(r - 360) > 0.05) o.rot = (r + 360) % 360; else delete o.rot; } } if (n && n.strokeAlign && vis(n.strokes).length && n.type !== 'TEXT') o.strokeAlign = n.strokeAlign.toLowerCase(); return o; };
+  const mk = (type, box, n) => { const o = { id: idOf(fileKey, n ? n.id : ctx.nextId()), type, x: R(box.x - origin.x), y: R(box.y - origin.y), w: R(box.width ?? box.w), h: R(box.height ?? box.h) }; if (n && n.opacity !== undefined && n.opacity < 1) o.op = R(n.opacity); if (n && isRotated(n)) o.rot = rotDeg(n); if (ctx.group) o.g = ctx.group; if (n && n.locked) o.locked = true; if (st.parent) o.parent = st.parent; if (st.maskBy) o.maskBy = st.maskBy; if (n && BLEND[n.blendMode]) o.blend = BLEND[n.blendMode]; if (n && flipOf(n)) { o.flipX = true; const t = n.relativeTransform; if (t) { const r = Math.round(Math.atan2(-t[1][0], -t[0][0]) * 1800 / Math.PI) / 10; if (Math.abs(r) > 0.05 && Math.abs(r - 360) > 0.05) o.rot = (r + 360) % 360; else delete o.rot; } } if (n && n.strokeAlign && vis(n.strokes).length && n.type !== 'TEXT') o.strokeAlign = n.strokeAlign.toLowerCase(); if (n && n.id && ctx.nodes) ctx.nodes.set(o.id, n); return o; };
   // walk children; a mask child clips the siblings above it (later in the list) until the parent ends
   const detNeg = n => { const t = n && n.relativeTransform; return !!t && (t[0][0] * t[1][1] - t[0][1] * t[1][0]) < 0; };
   const flipOf = n => st.flip !== detNeg(n); // mirrored once overall (own transform x ancestors)
@@ -431,15 +432,177 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
   return items;
 }
 
+// ---------- Figma Design structure: components, instances, auto layout, constraints, styles ----------
+// Everything here is added only when Driftboard will draw it exactly where Figma does; otherwise the flat copy stays.
+const OV_KEYS = ['text', 'runs', 'ink', 'fill', 'stroke', 'src', 'hidden', 'fs', 'weight', 'bold', 'italic', 'font', 'crop', 'fit'];
+const INST_LOOK = ['fill', 'stroke', 'sw', 'r', 'radii', 'op', 'shadow', 'blur', 'strokeAlign', 'dash', 'clip', 'blend'];
+const CONH = { RIGHT: 'right', LEFT_RIGHT: 'leftright', CENTER: 'center', SCALE: 'scale' }, CONV = { BOTTOM: 'bottom', TOP_BOTTOM: 'topbottom', CENTER: 'center', SCALE: 'scale' };
+const near = (a, b) => Math.abs(a - b) <= 0.6;
+const same = (a, b) => { if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 0.01; return JSON.stringify(a) === JSON.stringify(b); };
+// Driftboard's auto layout (web/app.js hugSize/placeKids), run on plain boxes
+function simLayout(fr, L, ks) {
+  const hz = L.dir !== 'v', P = Array.isArray(L.pad) ? { t: L.pad[0], r: L.pad[1], b: L.pad[2], l: L.pad[3] } : { t: L.pad, r: L.pad, b: L.pad, l: L.pad };
+  const box = { ...fr.box }; let gap = L.gap; const mA = hz ? 'w' : 'h', cA = hz ? 'h' : 'w', mX = hz ? 'x' : 'y', cX = hz ? 'y' : 'x';
+  const flow = ks.filter(k => !k.abs), out = new Map(ks.map(k => [k, { ...k.box }]));
+  const sz = (k, ax) => (ax === 'w' ? k.sizeW : k.sizeH) || 'fixed';
+  if (L.wrap) {
+    const rowsOf = () => { const max = Math.max(1, box.w - P.l - P.r); const rows = []; let row = null; for (const k of flow) { const b = k.box; if (!row || (row.items.length && row.w + gap + b.w > max + .5)) { row = { items: [], w: 0, h: 0 }; rows.push(row); } row.w += (row.items.length ? gap : 0) + b.w; row.h = Math.max(row.h, b.h); row.items.push(k); } return rows; };
+    let rows = rowsOf(); const rg = L.rgap ?? gap;
+    if (fr.sizeH === 'hug') box.h = Math.max(1, rows.reduce((t, r) => t + r.h, 0) + rg * Math.max(0, rows.length - 1) + P.t + P.b);
+    let y = box.y + P.t; const iw = box.w - P.l - P.r;
+    for (const r of rows) { let x = box.x + P.l; const free = iw - r.w; if (L.justify === 'center') x += free / 2; else if (L.justify === 'end') x += free; const g = L.justify === 'between' && r.items.length > 1 ? gap + free / (r.items.length - 1) : gap;
+      for (const k of r.items) { const b = k.box; const nb = { ...b, x }; if (sz(k, 'h') === 'fill') nb.h = r.h; let c = y; if (L.align === 'center') c += (r.h - nb.h) / 2; else if (L.align === 'end') c += r.h - nb.h; nb.y = c; out.set(k, nb); x += b.w + g; } y += r.h + rg; }
+    return { box, out };
+  }
+  const pw = P.l + P.r, ph = P.t + P.b;
+  if (fr.sizeW === 'hug' || fr.sizeH === 'hug') { let main = 0, cross = 0; for (const k of flow) { main += k.box[mA]; cross = Math.max(cross, k.box[cA]); } main += (L.justify === 'between' ? 0 : gap) * Math.max(0, flow.length - 1);
+    if ((hz ? fr.sizeW : fr.sizeH) === 'hug') box[mA] = Math.max(1, main + (hz ? pw : ph)); if ((hz ? fr.sizeH : fr.sizeW) === 'hug') box[cA] = Math.max(1, cross + (hz ? ph : pw)); }
+  if (!flow.length) return { box, out };
+  const inner = { x: box.x + P.l, y: box.y + P.t, w: Math.max(0, box.w - pw), h: Math.max(0, box.h - ph) };
+  const fills = flow.filter(k => sz(k, mA) === 'fill'); const fixedMain = flow.reduce((t, k) => t + (sz(k, mA) === 'fill' ? 0 : k.box[mA]), 0);
+  let lead = 0, each = 0;
+  if (fills.length) each = Math.max(1, (inner[mA] - fixedMain - gap * (flow.length - 1)) / fills.length);
+  else if (L.justify === 'between' && flow.length > 1) gap = Math.max(0, (inner[mA] - fixedMain) / (flow.length - 1));
+  else { const free = inner[mA] - fixedMain - gap * (flow.length - 1); if (L.justify === 'center') lead = free / 2; else if (L.justify === 'end') lead = free; }
+  let pos = inner[mX] + lead;
+  for (const k of flow) { const nb = { ...k.box }; if (sz(k, mA) === 'fill') nb[mA] = each; if (sz(k, cA) === 'fill') nb[cA] = inner[cA];
+    nb[mX] = pos; let c = inner[cX]; if (L.align === 'center') c += (inner[cA] - nb[cA]) / 2; else if (L.align === 'end') c += inner[cA] - nb[cA]; nb[cX] = c; out.set(k, nb); pos += nb[mA] + gap; }
+  return { box, out };
+}
+function structure(outFiles, ctx, doc) {
+  const st = { 'components kept as components': 0, 'instances kept as linked instances': 0, 'instances left as plain copies (they differ from their component in ways Driftboard can\'t express)': 0, 'auto layout kept': 0, 'auto layout left as fixed positions (Driftboard would place things differently)': 0, 'constraints kept': 0, 'shared styles kept': 0 };
+  const lists = outFiles.map(o => o.items);
+  const where = new Map(); lists.forEach(L => L.forEach(it => where.set(it.id, { it, L })));
+  const nodeOf = id => ctx.nodes.get(id);
+  const idFor = nid => idOf(ctx.fileKey, nid);
+  const sizing = v => ({ FIXED: 'fixed', HUG: 'hug', FILL: 'fill' })[v];
+  // components, variants, constraints, sizing
+  for (const L of lists) for (const it of L) {
+    const n = nodeOf(it.id); if (!n) continue;
+    if (n.type === 'COMPONENT' && it.type === 'frame') { it.component = true; st['components kept as components']++;
+      const par = ctx.parentOf.get(n.id); if (par && par.type === 'COMPONENT_SET') { it.set = idFor(par.id); it.vname = n.name.split(',').map(s => s.split('=').pop().trim()).join(', '); } }
+    const par = ctx.parentOf.get(n.id);
+    if (par && /^(FRAME|COMPONENT|INSTANCE|COMPONENT_SET)$/.test(par.type) && (!par.layoutMode || par.layoutMode === 'NONE') && n.constraints) {
+      const h = CONH[n.constraints.horizontal], v = CONV[n.constraints.vertical]; if (h || v) { it.con = { ...(h ? { h } : {}), ...(v ? { v } : {}) }; st['constraints kept']++; } }
+  }
+  // auto layout: only where Driftboard's layout lands every child exactly where Figma has it
+  const alFrames = [];
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (it.type === 'frame' && n && (n.layoutMode === 'HORIZONTAL' || n.layoutMode === 'VERTICAL')) alFrames.push({ it, n }); }
+  for (const { it, n } of alFrames) {
+    const fail = () => { st['auto layout left as fixed positions (Driftboard would place things differently)']++; };
+    if (n.counterAxisAlignItems === 'BASELINE' || n.strokesIncludedInLayout || n.layoutWrap === 'WRAP' && n.layoutMode !== 'HORIZONTAL' || n.counterAxisAlignContent === 'SPACE_BETWEEN' || it.rot) { fail(); continue; }
+    const pl = n.paddingLeft || 0, pr = n.paddingRight || 0, pt = n.paddingTop || 0, pb = n.paddingBottom || 0;
+    const Lay = { dir: n.layoutMode === 'VERTICAL' ? 'v' : 'h', gap: n.itemSpacing || 0, pad: pl === pr && pr === pt && pt === pb ? pl : [pt, pr, pb, pl],
+      align: { CENTER: 'center', MAX: 'end' }[n.counterAxisAlignItems] || 'start', justify: { CENTER: 'center', MAX: 'end', SPACE_BETWEEN: 'between' }[n.primaryAxisAlignItems] || 'start' };
+    if (n.layoutWrap === 'WRAP') { Lay.wrap = true; if (n.counterAxisSpacing != null && n.counterAxisSpacing !== Lay.gap) Lay.rgap = n.counterAxisSpacing; }
+    const hz = Lay.dir === 'h';
+    const fsW = sizing(n.layoutSizingHorizontal) || (hz ? (n.primaryAxisSizingMode === 'AUTO' ? 'hug' : 'fixed') : (n.counterAxisSizingMode === 'AUTO' ? 'hug' : 'fixed'));
+    const fsH = sizing(n.layoutSizingVertical) || (hz ? (n.counterAxisSizingMode === 'AUTO' ? 'hug' : 'fixed') : (n.primaryAxisSizingMode === 'AUTO' ? 'hug' : 'fixed'));
+    const ks = []; let ok = true;
+    for (const c of (n.children || [])) { if (c.visible === false) continue; const w = where.get(idFor(c.id)); if (!w || w.it.rot || w.it.type === 'connector' || c.type === 'GROUP') { ok = false; break; }
+      const k = w.it; const abs = c.layoutPositioning === 'ABSOLUTE';
+      let sw = sizing(c.layoutSizingHorizontal) || 'fixed', sh = sizing(c.layoutSizingVertical) || 'fixed';
+      if (!c.layoutSizingHorizontal) { if (c.layoutGrow === 1) { if (hz) sw = 'fill'; else sh = 'fill'; } if (c.layoutAlign === 'STRETCH') { if (hz) sh = 'fill'; else sw = 'fill'; } }
+      const canHug = k.type === 'frame' && (nodeOf(k.id)?.layoutMode || '').match(/HORIZONTAL|VERTICAL/);
+      if (sw === 'hug' && !canHug) sw = 'fixed'; if (sh === 'hug' && !canHug) sh = 'fixed';
+      if (abs) { sw = 'fixed'; sh = 'fixed'; }
+      ks.push({ k, abs, sizeW: sw, sizeH: sh, box: { x: k.x, y: k.y, w: k.w, h: k.h } }); }
+    if (!ok) { fail(); continue; }
+    const fr = { box: { x: it.x, y: it.y, w: it.w, h: it.h }, sizeW: fsW, sizeH: fsH };
+    const sim = simLayout(fr, Lay, ks);
+    const good = near(sim.box.w, it.w) && near(sim.box.h, it.h) && ks.every(k => { const b = sim.out.get(k); return near(b.x, k.box.x) && near(b.y, k.box.y) && near(b.w, k.box.w) && near(b.h, k.box.h); });
+    if (!good) { fail(); continue; }
+    it.layout = Lay; it.kids = ks.map(k => k.k.id); if (fsW !== 'fixed') it.sizeW = fsW; if (fsH !== 'fixed') it.sizeH = fsH;
+    for (const k of ks) { if (k.abs) k.k.abs = true; if (k.sizeW !== 'fixed') k.k.sizeW = k.sizeW; if (k.sizeH !== 'fixed') k.k.sizeH = k.sizeH; delete k.k.con; }
+    st['auto layout kept']++;
+  }
+  // instances: link to their main component when the instance is the component plus changes Driftboard can express
+  const descOf = (L, fid) => { const kids = new Map(); for (const i of L) if (i.parent) { if (!kids.has(i.parent)) kids.set(i.parent, []); kids.get(i.parent).push(i); }
+    const out = []; const walk = id => { for (const c of kids.get(id) || []) { out.push(c); walk(c.id); } }; walk(fid); return out; };
+  const insts = [];
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (it.type === 'frame' && n && n.type === 'INSTANCE' && n.componentId) insts.push({ it, n, L }); }
+  const depth = x => (x.n.id.match(/;/g) || []).length * 100 + (() => { let d = 0, p = x.it.parent; while (p && d < 99) { d++; p = where.get(p)?.it.parent; } return d; })();
+  insts.sort((a, b) => depth(b) - depth(a));
+  for (const { it, n, L } of insts) {
+    const fail = (why) => { if (process.env.DRIFT_DEBUG) log('   instance', n.id, 'kept flat:', why || ''); st['instances left as plain copies (they differ from their component in ways Driftboard can\'t express)']++; };
+    const mw = where.get(idFor(n.componentId)); const m = mw && mw.it;
+    if (!m || m.type !== 'frame' || !m.component || m.id === it.id || it.rot || m.rot) { fail('no local main component'); continue; }
+    const resized = !near(m.w, it.w) || !near(m.h, it.h);
+    if (resized && !m.layout) { fail('resized, and its component has no auto layout'); continue; }
+    const pre = (n.id.startsWith('I') ? n.id : 'I' + n.id) + ';';
+    const D = descOf(L, it.id), MD = descOf(mw.L, m.id);
+    const idMap = new Map([[it.id, m.id]]);
+    let ok = true;
+    for (const d of D) { let base = d.id, suf = ''; if (base.endsWith('_fill')) { base = base.slice(0, -5); suf = '_fill'; }
+      const nn = nodeOf(base); if (!nn || !nn.id.startsWith(pre)) { ok = false; break; } const rest = nn.id.slice(pre.length); idMap.set(d.id, idFor(rest.includes(';') ? 'I' + rest : rest) + suf); }
+    if (!ok) { fail(); continue; }
+    const mById = new Map(MD.map(x => [x.id, x])); const dx = it.x - m.x, dy = it.y - m.y; const ov = {}; const seen = new Set();
+    // where Driftboard will draw each of the main's layers inside this instance
+    const exp = new Map(); for (const x of MD) exp.set(x.id, { x: x.x + dx, y: x.y + dy, w: x.w, h: x.h });
+    if (resized) {
+      const flow = (m.kids || []).map(id => mById.get(id)).filter(Boolean).map(k => ({ k, abs: !!k.abs, sizeW: k.sizeW, sizeH: k.sizeH, box: { x: k.x + dx, y: k.y + dy, w: k.w, h: k.h } }));
+      const sim = simLayout({ box: { x: it.x, y: it.y, w: it.w, h: it.h }, sizeW: m.sizeW, sizeH: m.sizeH }, m.layout, flow);
+      if (!near(sim.box.w, it.w) || !near(sim.box.h, it.h)) { fail('hug size differs'); continue; }
+      const top = new Map(); for (const f of flow) top.set(f.k.id, f);
+      const topOf = x => { let p = x; for (let i = 0; i < 50 && p; i++) { if (top.has(p.id)) return top.get(p.id); p = mById.get(p.parent); } return null; };
+      let bad = false;
+      for (const x of MD) { const t = topOf(x); if (!t) continue; const b = sim.out.get(t); if (x === t.k) { exp.set(x.id, b); continue; }
+        if (!near(b.w, t.box.w) || !near(b.h, t.box.h)) { bad = true; break; } exp.set(x.id, { x: x.x + dx + b.x - t.box.x, y: x.y + dy + b.y - t.box.y, w: x.w, h: x.h }); }
+      if (bad) { fail('a resized layer inside has its own layers'); continue; }
+    }
+    const remap = v => idMap.get(v) || v;
+    for (const d of D) {
+      const mm = mById.get(idMap.get(d.id)); if (!mm || mm.type !== d.type || d.type === 'connector') { ok = false; break; } seen.add(mm.id);
+      const e = exp.get(mm.id); if (!near(d.x, e.x) || !near(d.y, e.y) || !near(d.w, e.w) || !near(d.h, e.h)) { if (process.env.DRIFT_DEBUG) log('   moved', d.id, JSON.stringify(e)); ok = false; break; }
+      const c = { ...d, id: mm.id, x: mm.x, y: mm.y, w: mm.w, h: mm.h }; for (const k of ['parent', 'maskBy', 'g']) if (c[k]) c[k] = remap(c[k]); if (c.kids) c.kids = c.kids.map(remap);
+      const keys = new Set([...Object.keys(c), ...Object.keys(mm)]); const o = {};
+      for (const k of keys) { if (k === 'x' || k === 'y' || k === 'w' || k === 'h') { if (!near(c[k] ?? 0, mm[k] ?? 0)) { ok = false; break; } continue; }
+        if (same(c[k], mm[k])) continue;
+        if (/^(sizeW|sizeH|abs|con|kids|layout)$/.test(k)) continue; // how the main lays things out; the boxes were checked above
+        if (OV_KEYS.includes(k) && c[k] !== undefined) { o[k] = c[k]; continue; }
+        if (k === 'runs' && c.runs === undefined && o.text !== undefined) continue; // plain text override drops the main's runs
+        if (k === 'runs' && c.runs === undefined && c.text !== mm.text) continue;
+        if (process.env.DRIFT_DEBUG) log('   differs', d.id, k, JSON.stringify(c[k]), JSON.stringify(mm[k]));
+        ok = false; break; }
+      if (!ok) break;
+      if (o.runs === undefined && mm.runs && c.runs === undefined && o.text === undefined) { ok = false; break; }
+      if (d.type === 'text' && (o.text !== undefined || o.fs !== undefined || o.font !== undefined || o.weight !== undefined)) o.h = d.h; // keep Figma's height for the changed text
+      if (Object.keys(o).length) ov[mm.id] = o;
+    }
+    if (!ok) { fail(); continue; }
+    for (const mm of MD) if (!seen.has(mm.id) && mm.type !== 'connector') ov[mm.id] = { ...(ov[mm.id] || {}), hidden: true };
+    for (const k of INST_LOOK) if (k !== 'clip' && m[k] !== undefined && it[k] === undefined) { ok = false; break; }
+    if (!ok) { fail(); continue; }
+    const drop = new Set(D.map(d => d.id)); for (let i = L.length - 1; i >= 0; i--) if (drop.has(L[i].id)) L.splice(i, 1);
+    it.instanceOf = m.id; if (Object.keys(ov).length) it.ov = ov; if (!it.clip) it.clip = false; delete it.layout; delete it.kids; delete it.component;
+    for (const k of INST_LOOK) if (k !== 'clip' && same(it[k], m[k])) delete it[k];
+    for (const w of [...where.keys()]) if (drop.has(w)) where.delete(w);
+    st['instances kept as linked instances']++;
+  }
+  // a layout frame's kids that were folded into an instance are gone: drop them from the list
+  for (const L of lists) for (const it of L) if (it.kids) it.kids = it.kids.filter(id => where.has(id));
+  // shared colour and text styles
+  const S = doc.styles || {}; const colors = new Map(), texts = new Map();
+  const cs = (sid, v) => { if (typeof v !== 'string' || !/^#[0-9a-f]{6,8}$/i.test(v) || !S[sid]) return null; const id = 'st_' + hashId(sid); if (!colors.has(id)) colors.set(id, { id, name: S[sid].name, value: v }); return id; };
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (!n || !n.styles) continue; const sy = n.styles;
+    if (sy.fill) { const id = n.type === 'TEXT' ? cs(sy.fill, it.ink) : cs(sy.fill, it.fill); if (id) { if (n.type === 'TEXT') it.inkStyle = id; else it.fillStyle = id; st['shared styles kept']++; } }
+    if (sy.stroke) { const id = cs(sy.stroke, it.stroke); if (id) { it.strokeStyle = id; st['shared styles kept']++; } }
+    if (sy.text && it.type === 'text' && S[sy.text]) { const id = 'st_' + hashId(sy.text); if (!texts.has(id)) { const t = { id, name: S[sy.text].name }; for (const k of ['font', 'weight', 'fs', 'lh', 'lhp', 'ls', 'italic', 'case']) if (it[k] !== undefined) t[k] = it[k]; texts.set(id, t); } it.textStyle = id; st['shared styles kept']++; }
+  }
+  if (colors.size || texts.size) outFiles[0].styles = { colors: [...colors.values()], texts: [...texts.values()] };
+  return st;
+}
+
 // ---------- per file ----------
 async function convertFile(f, folderId, dir) {
   const doc = await api(`/v1/files/${f.key}?geometry=paths`);
   if (AFFECTED && !needsRedo(doc)) return { unchanged: true };
   const editor = doc.editorType || f.type;
+  const parentOf = new Map(); (function pm(n) { for (const c of n.children || []) { parentOf.set(c.id, n); pm(c); } })(doc.document);
   const kind = /slides/.test(editor) ? 'present' : /figjam|whiteboard/.test(editor) ? 'jam' : 'design';
   const notes = {};
   let n = 0;
-  const ctx = { dir, fileKey: f.key, kind, images: [], rasters: [], raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
+  const ctx = { dir, fileKey: f.key, kind, nodes: new Map(), parentOf, images: [], rasters: [], raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
   const outFiles = [];
   const pages = (doc.document.children || []).filter(p => (p.children || []).length);
   const updated = Date.parse(doc.lastModified) || Date.now();
@@ -463,8 +626,20 @@ async function convertFile(f, folderId, dir) {
     }
     if (!outFiles.length) outFiles.push({ id: 'fg' + f.key, kind, name: f.name, folder: folderId, updated, view: null, items: [] });
   }
+  if (kind === 'design') {
+    const st = structure(outFiles, ctx, doc);
+    for (const [k, v] of Object.entries(st)) if (v) ctx.note(`${k}: ${v}`);
+    if (outFiles.length > 1) { // one file with pages, like Figma (replaces the one-board-per-page boards of earlier conversions)
+      const pg = pages.map((p, i) => ({ id: 'pg_' + p.id.replace(/\W/g, '_'), name: p.name, ...(i ? { items: outFiles[i].items } : {}) }));
+      const one = { id: 'fg' + f.key, kind, name: f.name, folder: folderId, updated, view: null, zorder: 'list', page: 0, pages: pg, items: outFiles[0].items, replaces: outFiles.map(o => o.id) };
+      if (outFiles[0].styles) one.styles = outFiles[0].styles;
+      outFiles.length = 0; outFiles.push(one);
+    }
+    const live = new Set(outFiles.flatMap(o => [...(o.items || []), ...(o.pages || []).flatMap(p => p.items || [])]));
+    ctx.images = ctx.images.filter(x => live.has(x.item)); ctx.rasters = ctx.rasters.filter(x => live.has(x.item));
+  }
   // drop connector endpoints that point at items we didn't produce
-  const ids = new Set(outFiles.flatMap(o => (o.items || o.slides.flatMap(s => s.items)).map(i => i.id)));
+  const ids = new Set(outFiles.flatMap(o => [...(o.items || []), ...(o.pages || []).flatMap(p => p.items || []), ...(o.slides || []).flatMap(s => s.items)].map(i => i.id)));
   for (const c of ctx.connectors) for (const k of ['from', 'to']) if (c[k].id && !ids.has(c[k].id)) { c[k] = { x: 0, y: 0 }; ctx.note('some connector ends lost their attachment'); }
 
   // image fills
@@ -493,7 +668,7 @@ async function convertFile(f, folderId, dir) {
   for (const { item, got } of ctx.raw) { item.src = saveAsset(ctx.dir, got); if (!seen.has(item.src)) { seen.add(item.src); assetBytes += got.buf.length; } }
   ctx.assetBytes = assetBytes;
   // remove images that failed
-  for (const o of outFiles) { if (o.items) o.items = o.items.filter(i => i.type !== 'image' || i.src); if (o.slides) o.slides.forEach(s => s.items = s.items.filter(i => i.type !== 'image' || i.src)); }
+  for (const o of outFiles) { if (o.items) o.items = o.items.filter(i => i.type !== 'image' || i.src); if (o.pages) o.pages.forEach(p => { if (p.items) p.items = p.items.filter(i => i.type !== 'image' || i.src); }); if (o.slides) o.slides.forEach(s => s.items = s.items.filter(i => i.type !== 'image' || i.src)); }
   return { files: outFiles, notes, kind, assetBytes: ctx.assetBytes };
 }
 
@@ -534,6 +709,7 @@ for (const f of inv) {
   const dir = path.join(OUT, slug(f.project)); fs.mkdirSync(dir, { recursive: true });
   const target = path.join(dir, `${slug(f.name)} [${f.key.slice(0, 6)}].driftboard.json`);
   if (!FORCE && fs.existsSync(target)) { log(`skip (already done): ${f.project} / ${f.name}`); continue; }
+  if (DESIGN_ONLY && (f.type !== 'Design' || !fs.existsSync(target))) { continue; }
   if (AFFECTED && (f.type === 'Slides' || f.type === 'Figma Make' || f.type === 'Buzz' || !fs.existsSync(target))) { log(`skip (not re-converted here): ${f.project} / ${f.name}`); continue; }
   log(`→ ${f.project} / ${f.name} (${f.type})`);
   let res;
@@ -549,7 +725,7 @@ for (const f of inv) {
   let bytes;
   try { bytes = writeStream(target, folders, res.files); }
   catch (e) { log(`  failed to write: ${e.message}`); summary.push({ project: f.project, name: f.name, type: f.type, key: f.key, status: 'failed', error: 'write: ' + e.message }); continue; }
-  const count = res.files.reduce((a, o) => a + (o.items ? o.items.length : o.slides.reduce((b, s) => b + s.items.length, 0)), 0);
+  const count = res.files.reduce((a, o) => a + (o.items ? o.items.length + (o.pages || []).reduce((b, p) => b + (p.items || []).length, 0) : o.slides.reduce((b, s) => b + s.items.length, 0)), 0);
   log(`  ok: ${res.files.length} board(s), ${count} items, ${(bytes / 1048576).toFixed(1)} MB JSON + ${((res.assetBytes || 0) / 1048576).toFixed(1)} MB images; notes: ${Object.keys(res.notes).join('; ') || 'none'}`);
   summary.push({ project: f.project, name: f.name, type: f.type, key: f.key, status: 'ok', boards: res.files.length, items: count, mb: +(bytes / 1048576).toFixed(1), imageMb: +((res.assetBytes || 0) / 1048576).toFixed(1), notes: Object.keys(res.notes).join('; ') });
   done++;

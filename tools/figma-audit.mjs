@@ -75,7 +75,7 @@ for (const p of boardFiles) { const m = path.basename(p).match(/\[([0-9A-Za-z]{6
 
 function boardItems(b) {
   const files = b.files || [];
-  const items = files.flatMap(f => f.items || (f.slides || []).flatMap(s => s.items || []));
+  const items = files.flatMap(f => [...(f.items || []), ...(f.pages || []).flatMap(p => p.items || []), ...(f.slides || []).flatMap(s => s.items || [])]);
   return { files, items };
 }
 function boardText(items, files) {
@@ -133,7 +133,8 @@ function scanDoc(doc, key, ids, corpus, rendered) {
 }
 
 // a rendered item (picture) has the node's own id; its children then live inside the picture
-function renderedIds(items) { return new Set(items.filter(i => i.type === 'image').map(i => i.id)); }
+// pictures and linked instances: the layers inside them are drawn from the picture / the main component
+function renderedIds(items) { return new Set(items.filter(i => i.type === 'image' || i.instanceOf).map(i => i.id)); }
 
 function checkAssets(boardPath, items) {
   const dir = path.dirname(boardPath); const res = { images: 0, missing: [], empty: [], bad: [] }; const seen = new Set();
@@ -229,15 +230,17 @@ for (const f of inv) {
   const corpus = boardText(items, files);
   const s = scanDoc(doc, f.key, ids, corpus, renderedIds(items));
   Object.assign(row, { figmaPages: s.pages, figmaLayers: s.layers, figmaTexts: s.texts, figmaImages: s.images, features: s.features });
-  if (s.pages && files.length !== s.pages) row.problems.push(`Figma has ${s.pages} page(s) with content, Driftboard has ${files.length} board(s)`);
+  const boardPages = files.reduce((t, x) => t + (x.pages ? x.pages.length : 1), 0);
+  if (s.pages && boardPages !== s.pages) row.problems.push(`Figma has ${s.pages} page(s) with content, Driftboard has ${boardPages}`);
   if (s.missingLayers.length) row.problems.push(`${s.missingLayers.length} Figma layer(s) with no Driftboard item, e.g. ${s.missingLayers.slice(0, 5).map(m => `${m.type} "${(m.name || '').slice(0, 30)}" (${m.id}, ${m.where})`).join('; ')}`);
   if (s.missingText.length) row.problems.push(`${s.missingText.length} text layer(s) whose words are not on the board, e.g. ${s.missingText.slice(0, 5).map(m => `"${m.text}" (${m.id})`).join('; ')}`);
   row.missing = { layers: s.missingLayers, text: s.missingText };
   const fx = s.features;
   if (fx['prototype interactions'] || fx['prototype links']) row.notes.push(`${(fx['prototype interactions'] || 0) + (fx['prototype links'] || 0)} prototype interaction(s): Driftboard has no prototyping, so these clicks/flows are not carried over`);
-  if (fx.components || fx.instances) row.notes.push(`${fx.components || 0} component(s), ${fx.instances || 0} instance(s): came over as plain frames (look the same, but are not linked components)`);
-  if (fx['auto layout frames']) row.notes.push(`${fx['auto layout frames']} auto layout frame(s): came over as fixed positions (look the same, but don't re-flow)`);
-  if (fx['layers using styles']) row.notes.push(`${fx['layers using styles']} layer(s) use shared colour/text styles: came over as plain values`);
+  const bc = { comp: items.filter(i => i.component).length, inst: items.filter(i => i.instanceOf).length, al: items.filter(i => i.layout).length, sty: items.filter(i => i.fillStyle || i.strokeStyle || i.inkStyle || i.textStyle).length };
+  if (fx.components || fx.instances) row.notes.push(`components: ${bc.comp} of ${fx.components || 0} are components in Driftboard; instances: ${bc.inst} of ${fx.instances || 0} are linked (the rest are exact plain copies)`);
+  if (fx['auto layout frames']) row.notes.push(`auto layout: ${bc.al} of ${fx['auto layout frames']} frames re-flow in Driftboard (the rest keep fixed positions)`);
+  if (fx['layers using styles']) row.notes.push(`styles: ${bc.sty} of ${fx['layers using styles']} styled layers are linked to a Driftboard style`);
   if (fx['layers using variables']) row.notes.push(`${fx['layers using variables']} layer(s) use variables: came over as plain values`);
   for (const k of Object.keys(fx).filter(k => /became pictures/.test(k))) row.notes.push(`${fx[k]} ${k}`);
 }
