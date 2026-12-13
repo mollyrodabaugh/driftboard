@@ -192,7 +192,7 @@ let ctx=null;             // object holding .items (file, or current slide)
 let view={x:0,y:0,z:1};   // screen = world*z + (x,y)
 let mode='jam',tool='select',sel=new Set(),clip=null,guides=[];
 const histMap=new Map();
-const H=()=>{let h=histMap.get(ctx.id);if(!h){h={h:[],f:[]};histMap.set(ctx.id,h)}return h};
+const H=()=>{const hk=ctx===file&&file&&file.pages?ctx.id+':p'+(file.page||0):ctx.id;let h=histMap.get(hk);if(!h){h={h:[],f:[]};histMap.set(hk,h)}return h};
 const items=()=>ctx.items;
 
 function newFile(kind,name){
@@ -230,6 +230,20 @@ const idIndex=new WeakMap();
 function reindex(L){const m=new Map();for(let i=0;i<L.length;i++)if(!m.has(L[i].id))m.set(L[i].id,i);idIndex.set(L,m);return m}
 function byId(id){const L=ctx.items;let m=idIndex.get(L)||reindex(L);let i=m.get(id);if(i!==undefined){const it=L[i];if(it&&it.id===id)return it;m=reindex(L);i=m.get(id);return i===undefined?undefined:L[i]}
   for(let j=0;j<L.length;j++)if(L[j].id===id){reindex(L);return L[j]}return undefined}
+/* ---------- pages (design files): the current page's layers are file.items; the others wait in file.pages[i].items ---------- */
+function pageItems(i){return i===(file.page||0)?file.items:(file.pages[i].items||[])}
+function gotoPage(i){if(!file||!file.pages)return;i=Math.max(0,Math.min(file.pages.length-1,i));const cur=file.page||0;if(i===cur)return;endEdit();
+  const P=file.pages;P[cur].items=file.items;P[cur].view={...view};file.items=P[i].items||[];delete P[i].items;file.page=i;ctx=file;file.items.forEach(normalizeItem);
+  sel.clear();isel=null;instCache.clear();lastLeftKey=lastRightKey='';if(P[i].view)view={...P[i].view};else requestAnimationFrame(fit);updUndo();save();render()}
+function addPage(){if(!file)return;if(!file.pages)file.pages=[{id:'pg0',name:'Page 1'}];file.page=file.page||0;file.pages.push({id:uid(),name:'Page '+(file.pages.length+1),items:[]});gotoPage(file.pages.length-1)}
+function renamePage(i){const p=file.pages&&file.pages[i];if(!p)return;const n=prompt('Page name',p.name||'');if(n==null||!n.trim())return;p.name=n.trim();lastLeftKey='';save();render()}
+function deletePage(i){if(!file.pages||file.pages.length<2)return;const p=file.pages[i];if(!confirm(`Delete the page “${p.name}” and everything on it?`))return;
+  if(i===(file.page||0)){gotoPage(i===0?1:i-1)}const cur=file.pages[file.page];file.pages.splice(i,1);file.page=file.pages.indexOf(cur);if(file.pages.length===1){file.items=file.items;delete file.pages;delete file.page}lastLeftKey='';save();render()}
+// a component may live on another page of the file: find it and the list it lives in
+function compFind(id){if(!id)return null;const m=byId(id);if(m)return{m,list:ctx.items};if(!file||!file.pages||ctx!==file)return null;
+  for(let i=0;i<file.pages.length;i++){if(i===(file.page||0))continue;const L=file.pages[i].items;if(!L)continue;const it=withItems(L,()=>byId(id));if(it)return{m:it,list:L,page:i}}return null}
+const mainOf=inst=>{const r=compFind(inst.instanceOf);return r?r.m:undefined};
+function allComponents(){const out=ctx.items.filter(i=>i.component&&i.type==='frame');if(file&&file.pages&&ctx===file)file.pages.forEach((p,i)=>{if(i!==(file.page||0)&&p.items)for(const it of p.items)if(it.component&&it.type==='frame')out.push(it)});return out}
 function withItems(list,fn){const o=ctx;ctx={id:'_tmp',items:list};try{return fn()}finally{ctx=o}}
 
 /* ---------- geometry ---------- */
@@ -297,7 +311,7 @@ function hasAncestor(it,fid){let p=it.parent,n=0;while(p&&n++<40){if(p===fid)ret
 /* ---------- auto layout (Figma-style: per-axis Fixed / Hug / Fill, wrap, space between, absolute items) ---------- */
 // Resizing of an item on one axis ('w' or 'h'): explicit sizeW/sizeH wins; older files used layout.hug / layout.fill.
 function sizing(it,ax,par){const own=ax==='w'?it.sizeW:it.sizeH;if(own==='hug'&&!(it.layout||it.instanceOf))return'fixed';if(own)return own;
-  if(it.layout&&it.layout.hug)return'hug';if(it.instanceOf){const m=byId(it.instanceOf);if(m&&m.layout&&sizing(m,ax)==='hug')return'hug'}
+  if(it.layout&&it.layout.hug)return'hug';if(it.instanceOf){const m=mainOf(it);if(m&&m.layout&&sizing(m,ax)==='hug')return'hug'}
   if(par&&par.layout&&par.layout.fill&&(par.layout.dir==='h'?ax==='h':ax==='w')&&it.type!=='text'&&it.type!=='pen')return'fill';return'fixed'}
 const layoutParentOf=it=>ctx.items.find(f=>f.type==='frame'&&f.layout&&f.kids&&f.kids.includes(it.id)&&f.id!==it.id);
 const flowKids=f=>(f.kids||[]).map(byId).filter(k=>k&&!k.hidden&&!k.abs&&k.type!=='connector');
@@ -362,12 +376,12 @@ function resizeFrame(f,nb){placeTree(f,{...bbox(f)},nb,kidTree(f))}
 const INST_LOOK=['fill','stroke','sw','r','radii','op','shadow','blur','strokeAlign','dash','clip','blend'];
 // Properties an override can change on a layer inside an instance.
 const OV_KEYS=['text','runs','ink','fill','stroke','src','hidden','fs','weight','bold','italic','font','crop','fit'];
-function instLook(inst){const m=byId(inst.instanceOf);const o={};if(m)for(const k of INST_LOOK)if(m[k]!==undefined)o[k]=m[k];for(const k of INST_LOOK)if(inst[k]!==undefined)o[k]=inst[k];return o}
+function instLook(inst){const m=mainOf(inst);const o={};if(m)for(const k of INST_LOOK)if(m[k]!==undefined)o[k]=m[k];for(const k of INST_LOOK)if(inst[k]!==undefined)o[k]=inst[k];return o}
 const instCache=new Map();
 /* The instance's layers: copies of the main component's layers, moved onto the instance, with its overrides applied,
    then fitted to the instance's size by the main's auto layout or by each layer's constraints. Ids stay the main's. */
-function instanceTree(inst){const m=byId(inst.instanceOf);if(!m||m.id===inst.id)return null;
-  const sub=childrenOf(m).filter(k=>k.id!==inst.id);const ed=editing&&editing._ov&&editing._ov.inst===inst.id?editing._ov.kid:'';
+function instanceTree(inst){const cf=compFind(inst.instanceOf);const m=cf&&cf.m;if(!m||m.id===inst.id)return null;
+  const sub=(cf.list===ctx.items?childrenOf(m):withItems(cf.list,()=>childrenOf(m))).filter(k=>k.id!==inst.id);const ed=editing&&editing._ov&&editing._ov.inst===inst.id?editing._ov.kid:'';
   const key=JSON.stringify([inst.x,inst.y,inst.w,inst.h,inst.ov||0,m,sub,ed,mode]);const c=instCache.get(inst.id);if(c&&c.key===key)return c.t;
   const kids=sub.map(clone);const ov=inst.ov||{};
   for(const k of kids){const o=ov[k.id];if(o){for(const p of OV_KEYS)if(o[p]!==undefined)k[p]=o[p];if(o.text!==undefined&&o.runs===undefined)delete k.runs;
@@ -398,7 +412,7 @@ function iselValid(){if(!isel)return null;const inst=byId(isel.inst);if(!inst||!
 function setOv(inst,kid,k,v){inst.ov=inst.ov||{};const o=inst.ov[kid]=inst.ov[kid]||{};if(v===undefined)delete o[k];else o[k]=v;if(k==='text')delete o.runs;if(!Object.keys(o).length)delete inst.ov[kid];if(!Object.keys(inst.ov).length)delete inst.ov}
 // match layers between two components by name (and order among same-named layers), like Figma does when swapping
 function layerKeys(m){const seen={};const out=new Map();for(const k of childrenOf(m)){const n=k.type+':'+layerName(k);seen[n]=(seen[n]||0)+1;out.set(k.id,n+'#'+seen[n])}return out}
-function swapInstance(inst,toId){const from=byId(inst.instanceOf),to=byId(toId);if(!to||!to.component||to.id===inst.instanceOf)return;
+function swapInstance(inst,toId){const from=mainOf(inst),to=(compFind(toId)||{}).m;if(!to||!to.component||to.id===inst.instanceOf)return;
   if(inst.ov&&from){const a=layerKeys(from),b=layerKeys(to);const rev=new Map([...b].map(([id,k])=>[k,id]));const nov={};for(const [id,o] of Object.entries(inst.ov)){const nid=rev.get(a.get(id));if(nid)nov[nid]=o}inst.ov=Object.keys(nov).length?nov:undefined;if(!inst.ov)delete inst.ov}
   const wasSize=from&&Math.abs(inst.w-from.w)<.5&&Math.abs(inst.h-from.h)<.5;inst.instanceOf=to.id;if(wasSize||!from){inst.w=to.w;inst.h=to.h}if(!inst.name||(from&&inst.name===from.name))inst.name=to.name}
 const compLabel=c=>(c.name||'Component')+(c.vname?' · '+c.vname:'');
@@ -580,13 +594,13 @@ function tableDims(it){it.colW=it.colW||[];it.rowH=it.rowH||[];const cols=it.col
 function cellAt(it,w){let x=it.x,c=-1,r=-1;for(let i=0;i<it.colW.length;i++){if(w.x>=x&&w.x<x+it.colW[i]){c=i;break}x+=it.colW[i]}let y=it.y;for(let i=0;i<it.rowH.length;i++){if(w.y>=y&&w.y<y+it.rowH[i]){r=i;break}y+=it.rowH[i]}return r<0||c<0?null:{r,c}}
 function cellBox(it,r,c){let x=it.x,y=it.y;for(let i=0;i<c;i++)x+=it.colW[i];for(let i=0;i<r;i++)y+=it.rowH[i];return{x,y,w:it.colW[c],h:it.rowH[r]}}
 function normalizeItem(it){if(it.type==='text'&&!(it.h>0)){if(!(it.w>0))it.w=300;try{fitText(it)}catch(e){it.h=(it.fs||24)*1.3}}if(!['pen','connector'].includes(it.type)){if(!(+it.w>=0))it.w=100;if(!(+it.h>=0))it.h=100}if(it.runs&&it.text==null)it.text=it.runs.map(r=>r.text).join('');if(it.type==='table')tableDims(it);if(it.type==='emoji'){const s=it.size||it.w||64;it.size=s;it.w=it.h=s}if(it.type==='code'&&!it.w){it.w=480;it.h=200}}
-function normalizeFile(f){(f.items||[]).forEach(normalizeItem);(f.slides||[]).forEach(s=>s.items.forEach(normalizeItem))}
+function normalizeFile(f){if(Array.isArray(f.pages)){if(!f.pages.length)delete f.pages;else{f.page=Math.max(0,Math.min(f.pages.length-1,f.page|0));f.pages.forEach((p,i)=>{if(!p.id)p.id='pg'+i;if(i!==f.page&&Array.isArray(p.items))p.items.forEach(normalizeItem)});if(Array.isArray(f.pages[f.page].items)&&!(f.items||[]).length)f.items=f.pages[f.page].items;delete f.pages[f.page].items}}(f.items||[]).forEach(normalizeItem);(f.slides||[]).forEach(s=>s.items.forEach(normalizeItem))}
 function itemSVG0(it){
   const id=`data-id="${it.id}"`,hidden=editing&&editing.id===it.id,op=it.op!=null&&it.op<1?` opacity="${it.op}"`:'';
   const jamStroke=mode==='jam'?'#1f1d1a':'none';
   const hasText=it.text&&!hidden;
   switch(it.type){
-    case'frame':{let inner='';if(it.instanceOf&&instDepth<4){const m=byId(it.instanceOf);if(m){it={...it,...instLook(it)};instDepth++;try{const cl=it.clip!==false;inner=`${cl?`<clipPath id="ic${it.id}" clipPathUnits="userSpaceOnUse"><path d="${boxShapePath(it,false,radiiOf(it))}"/></clipPath>`:''}<g ${cl?`clip-path="url(#ic${it.id})"`:''} style="pointer-events:none">${instanceInner(it)}</g>`}finally{instDepth--}}}
+    case'frame':{let inner='';if(it.instanceOf&&instDepth<4){const m=mainOf(it);if(m){it={...it,...instLook(it)};instDepth++;try{const cl=it.clip!==false;inner=`${cl?`<clipPath id="ic${it.id}" clipPathUnits="userSpaceOnUse"><path d="${boxShapePath(it,false,radiiOf(it))}"/></clipPath>`:''}<g ${cl?`clip-path="url(#ic${it.id})"`:''} style="pointer-events:none">${instanceInner(it)}</g>`}finally{instDepth--}}}
       if(mode==='jam'){const ink=SECTION_INK[it.fill]||'#5b574f';const own=it.stroke&&it.stroke!=='none';return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="${it.r??16}" fill="${fillOf(it,'#EFEDE8')}" stroke="${own?esc(it.stroke):ink}" stroke-opacity="${own?1:.25}" stroke-width="${own?(+it.sw||1):1.5/(view.z||1)}" ${own?dashAttr(it,+it.sw||1):''}/></g>`}
       return`<g ${id}${op}>${boxShapeSVG(it,false,radiiOf(it),fillOf(it,'#fff'),'none')}${inner}</g>`}
     case'sticky':return`<g ${id}${op}><rect x="${it.x}" y="${it.y}" width="${it.w}" height="${it.h}" rx="4" fill="${fillOf(it,'#FFE58A')}" filter="url(#sh)"/>${hasText?textBlock(it,'sticky',defFs(it)):''}</g>`;
@@ -1151,8 +1165,8 @@ function doAct(a,its){
     const first=Math.min(...all.map(i=>ctx.items.indexOf(i)));ctx.items.splice(first,0,f);sel=new Set([f.id])}
   else if(a==='component'){its[0].component=true;if(!its[0].name||/^Frame/.test(its[0].name))its[0].name='Component'}
   else if(a==='uncomponent')its.forEach(i=>delete i.component);
-  else if(a==='instance'){const src=its[0];const m=src.instanceOf?byId(src.instanceOf):src;if(!m)return;const n={id:uid(),type:'frame',instanceOf:m.id,name:m.name||'Component',x:src.x+src.w+60,y:src.y,w:src.instanceOf?src.w:m.w,h:src.instanceOf?src.h:m.h};if(src.instanceOf&&src.ov)n.ov=clone(src.ov);ctx.items.push(n);sel=new Set([n.id])}
-  else if(a==='detach'){const inst=its[0];const m=byId(inst.instanceOf);if(!m)return;const t=instanceTree(inst);if(!t)return;const look=instLook(inst);
+  else if(a==='instance'){const src=its[0];const m=src.instanceOf?mainOf(src):src;if(!m)return;const n={id:uid(),type:'frame',instanceOf:m.id,name:m.name||'Component',x:src.x+src.w+60,y:src.y,w:src.instanceOf?src.w:m.w,h:src.instanceOf?src.h:m.h};if(src.instanceOf&&src.ov)n.ov=clone(src.ov);ctx.items.push(n);sel=new Set([n.id])}
+  else if(a==='detach'){const inst=its[0];const m=mainOf(inst);if(!m)return;const t=instanceTree(inst);if(!t)return;const look=instLook(inst);
     // the layers as the instance shows them (overrides and resizing included) become real layers
     const copies=copyItems(t.kids,0,0);const map=new Map(t.kids.filter(k=>k.type!=='connector').map((k,i)=>[k.id,copies[i]]));
     for(const c of copies){delete c.component;delete c.set;delete c.vname;if(c.parent===m.id)c.parent=inst.id}
@@ -1167,7 +1181,7 @@ function doAct(a,its){
   else if(a.startsWith('ljust-'))its.forEach(f=>{if(f.layout)f.layout.justify=a.slice(6)});
   else if(a==='lwrap')its.forEach(f=>{if(f.layout){f.layout.wrap=!f.layout.wrap;if(f.layout.wrap)f.layout.dir='h'}});
   else if(a==='abs')its.forEach(i=>{if(i.abs)delete i.abs;else i.abs=true});
-  else if(a==='gomain'){const m=byId(its[0].instanceOf);if(m){sel=new Set([m.id]);fitRect(bbox(m),2,true)}}
+  else if(a==='gomain'){const cf=compFind(its[0].instanceOf);if(cf){if(cf.page!==undefined)gotoPage(cf.page);sel=new Set([cf.m.id]);fitRect(bbox(cf.m),2,true)}}
   else if(a==='layout-on'){const f=its[0];const kids=directKids(f).filter(i=>i.type!=='connector');const xs=kids.map(k=>bbox(k));const spreadX=Math.max(0,...xs.map(b=>b.x))-Math.min(0,...xs.map(b=>b.x));const hz=kids.length>1&&(Math.max(...xs.map(b=>b.x))-Math.min(...xs.map(b=>b.x)))>(Math.max(...xs.map(b=>b.y))-Math.min(...xs.map(b=>b.y)));
     f.layout={dir:hz?'h':'v',gap:12,pad:16,align:'start',hug:false};f.kids=kids.sort((x,y)=>hz?bbox(x).x-bbox(y).x:bbox(x).y-bbox(y).y).map(k=>k.id)}
   else if(a==='layout-off'){its.forEach(f=>{delete f.layout;delete f.kids})}
@@ -1215,8 +1229,9 @@ function layersHTML(){
   for(const f of frames)if(f.layout&&f.kids)for(const id of f.kids)parent.set(id,f.id);
   const groups=new Map();for(const i of order(L)){const k=parent.get(i.id);let a=groups.get(k);if(!a)groups.set(k,a=[]);a.push(i)}
   const kids=id=>{const p=id&&byId(id);if(p&&p.layout&&p.kids)return p.kids.map(byId).filter(Boolean);return(groups.get(id)||[]).slice().reverse()};
-  let h='<div class="sec"><h5>Layers</h5>';
-  const walk=(list,d)=>{for(const i of list){h+=`<div class="layer ${sel.has(i.id)?'on':''}${i.hidden?' hid':''}" data-layer="${i.id}" style="--d:${d}${i.component||i.instanceOf?';color:#8a52e0':''}"><svg viewBox="0 0 24 24">${LICON[i.component||i.instanceOf?'component':i.type]||''}</svg><span>${esc(layerName(i))}</span></div>`;if(i.instanceOf){const m=byId(i.instanceOf);if(m)walkInst(kids(m.id),d+1,i)}if(i.type==='frame')walk(kids(i.id),d+1)}};
+  const pg=file.pages||[{id:'pg0',name:'Page 1'}],cp=file.page||0;
+  let h=`<div class="sec pages"><h5>Pages <span><button data-pageadd title="Add a page">＋</button></span></h5>${pg.map((p,i)=>`<div class="layer ${i===cp?'on':''}" data-page="${i}" title="Double-click to rename"><span>${esc(p.name||'Page '+(i+1))}</span></div>`).join('')}</div><div class="sec"><h5>Layers</h5>`;
+  const walk=(list,d)=>{for(const i of list){h+=`<div class="layer ${sel.has(i.id)?'on':''}${i.hidden?' hid':''}" data-layer="${i.id}" style="--d:${d}${i.component||i.instanceOf?';color:#8a52e0':''}"><svg viewBox="0 0 24 24">${LICON[i.component||i.instanceOf?'component':i.type]||''}</svg><span>${esc(layerName(i))}</span></div>`;if(i.instanceOf){const m=byId(i.instanceOf);if(m)walkInst(kids(m.id),d+1,i);else{const t=instanceTree(i);if(t)walkInst(t.kids.filter(k=>!t.kids.some(o=>o.type==='frame'&&o.id!==k.id&&((o.kids||[]).includes(k.id)))),d+1,i)}}if(i.type==='frame')walk(kids(i.id),d+1)}};
   const walkInst=(list,d,inst)=>{for(const i of list){if(i.type==='connector')continue;const on=isel&&isel.inst===inst.id&&isel.kid===i.id;const ov=inst.ov&&inst.ov[i.id];h+=`<div class="layer ${on?'on':''}" data-ilayer="${inst.id}|${i.id}" style="--d:${d};color:#8a52e0;opacity:.85" title="Layer inside the instance${ov?' (changed)':''}"><svg viewBox="0 0 24 24">${LICON[i.type]||''}</svg><span>${esc(layerName(i))}${ov?' •':''}</span></div>`;if(i.type==='frame'&&!i.instanceOf&&d<12)walkInst(kids(i.id),d+1,inst)}};
   walk(kids(undefined),0);
   if(!L.length)h+='<div class="empty">Nothing here yet. Press F and drag to draw a frame, then add shapes, text and images inside it.</div>';
@@ -1233,13 +1248,13 @@ function slidesHTML(){
   file.slides.forEach((s,i)=>{h+=`<div class="slide ${i===file.cur?'on':''}" data-slide="${i}" data-sid="${esc(s.id)}"><span class="n">${i+1}</span><svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}">${slideThumbInner(s)}</svg></div>`});
   h+=`</div><div class="btnrow"><button data-sact="up" title="Move slide up">↑</button><button data-sact="down" title="Move slide down">↓</button><button data-sact="dup" title="Duplicate slide">Duplicate</button><button data-sact="del" title="Delete slide">Delete</button></div>`;
   return h}
-$('#left').addEventListener('click',e=>{
+$('#left').addEventListener('click',e=>{{const pa=e.target.closest('[data-pageadd]');if(pa){addPage();return}const pe=e.target.closest('[data-page]');if(pe){gotoPage(+pe.dataset.page);return}}
   const il=e.target.closest('[data-ilayer]');if(il){const [a,b]=il.dataset.ilayer.split('|');sel=new Set([a]);isel={inst:a,kid:b};render();return}
   const l=e.target.closest('[data-layer]');if(l){const id=l.dataset.layer;if(e.shiftKey||e.metaKey){sel.has(id)?sel.delete(id):sel.add(id)}else sel=new Set([id]);render();return}
   const s=e.target.closest('[data-slide]');if(s){gotoSlide(+s.dataset.slide);return}
   const a=e.target.closest('[data-sact]');if(a)slideAct(a.dataset.sact);
 });
-$('#left').addEventListener('dblclick',e=>{const l=e.target.closest('[data-layer]');if(l){const it=byId(l.dataset.layer);const n=prompt('Layer name',layerName(it));if(n!=null){snapshot();it.name=n.trim()||undefined;save();render()}}});
+$('#left').addEventListener('dblclick',e=>{{const pe=e.target.closest('[data-page]');if(pe){if(!file.pages){file.pages=[{id:'pg0',name:'Page 1'}];file.page=0}renamePage(+pe.dataset.page);return}}const l=e.target.closest('[data-layer]');if(l){const it=byId(l.dataset.layer);const n=prompt('Layer name',layerName(it));if(n!=null){snapshot();it.name=n.trim()||undefined;save();render()}}});
 function gotoSlide(i){endEdit();file.cur=Math.max(0,Math.min(file.slides.length-1,i));ctx=file.slides[file.cur];sel.clear();updUndo();save();render()}
 function slideAct(a){const i=file.cur,L=file.slides;
   if(a==='add'){L.splice(i+1,0,{...newSlide(),bg:L[i]?.bg||'#fff'});gotoSlide(i+1)}
@@ -1251,7 +1266,7 @@ function slideAct(a){const i=file.cur,L=file.slides;
 
 /* ---------- inspector ---------- */
 function frameExtras(f){let h='';
-  if(f.instanceOf){const m=byId(f.instanceOf);const comps=ctx.items.filter(i=>i.component&&i.type==='frame');const own=f.ov||INST_LOOK.some(k=>f[k]!==undefined);
+  if(f.instanceOf){const m=mainOf(f);const comps=allComponents();const own=f.ov||INST_LOOK.some(k=>f[k]!==undefined);
     h+=`<div class="row"><label>Instance</label><div class="fld"><select data-k="swap" title="Swap to another component or variant">${m?'':'<option>(deleted)</option>'}${comps.map(c=>`<option value="${c.id}" ${c.id===f.instanceOf?'selected':''}>◇ ${esc(compLabel(c))}</option>`).join('')}</select></div></div>
     <div class="btnrow"><button data-act="gomain" ${m?'':'disabled'}>Go to main</button><button data-act="detach" ${m?'':'disabled'}>Detach</button><button data-act="instance" ${m?'':'disabled'}>New instance</button>${own?'<button data-act="resetov" title="Undo every change made on this instance">Reset all changes</button>':''}</div>
     <div class="empty" style="font-size:12px">Double-click a layer inside the instance to change its text, colours, image or visibility.</div>`}
@@ -1886,7 +1901,7 @@ function openCanvasMenu(x,y,e){if(editing)endEdit();const w=toW(x,y);
   if(it){if(!sel.has(it.id))sel=expandGroups(new Set([it.id]))}else sel.clear();
   setTool('select');render();ctxMenu({x,y},it?itemMenu(w):canvasMenu(w))}
 stage.addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(lpT);if(Date.now()-lpAt<1000)return;if(act&&act.moved)return;act=null;marq=null;draft=null;openCanvasMenu(e.clientX,e.clientY,e)});
-$('#left').addEventListener('contextmenu',e=>{const l=e.target.closest('[data-layer]');if(!l)return;e.preventDefault();const id=l.dataset.layer;if(!sel.has(id))sel=new Set([id]);render();ctxMenu({x:e.clientX,y:e.clientY},itemMenu(centerW()))});
+$('#left').addEventListener('contextmenu',e=>{{const pe=e.target.closest('[data-page]');if(pe){e.preventDefault();const i=+pe.dataset.page;ctxMenu({x:e.clientX,y:e.clientY},[{label:'Rename page',fn:()=>{if(!file.pages){file.pages=[{id:'pg0',name:'Page 1'}];file.page=0}renamePage(i)}},{label:'Add page',fn:addPage},file.pages&&file.pages.length>1&&{label:'Delete page',fn:()=>deletePage(i)}].filter(Boolean));return}}const l=e.target.closest('[data-layer]');if(!l)return;e.preventDefault();const id=l.dataset.layer;if(!sel.has(id))sel=new Set([id]);render();ctxMenu({x:e.clientX,y:e.clientY},itemMenu(centerW()))});
 function autoInk(){if(mode!=='present')return'#1f1d1a';const c=hex(ctx.bg||'#ffffff');const r=parseInt(c.slice(1,3),16),g=parseInt(c.slice(3,5),16),b=parseInt(c.slice(5,7),16);return(0.299*r+0.587*g+0.114*b)<140?'#ffffff':'#1f1d1a'}
 const centerW=()=>{const a=visibleArea();return toW(a.x+a.w/2,a.y+a.h/2)};
 
