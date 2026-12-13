@@ -375,7 +375,7 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         const runs = runsOf(cell.text, c.characterStyleOverrides, c.styleOverrideTable || {}, c.style || {}, null); if (runs) cell.runs = runs; o.cells[ri][ci] = cell; }
       items.push(o); return;
     }
-    const isBox = T === 'RECTANGLE' || T === 'ELLIPSE' || T === 'FRAME' || T === 'COMPONENT' || T === 'INSTANCE' || T === 'COMPONENT_SET';
+    const isBox = T === 'RECTANGLE' || T === 'ELLIPSE' || T === 'FRAME' || T === 'COMPONENT' || T === 'INSTANCE' || T === 'COMPONENT_SET' || T === 'SLOT'; // SLOT: a component slot, a frame that holds the instance's own content
     if (isBox) {
       const fancy = (n.effects || []).some(e => e.visible !== false) || hasGradient(n.fills) || hasGradient(n.strokes) || vis(n.fills).filter(p => p.type !== 'SOLID' && p.type !== 'IMAGE').length;
       const im = imagePaint(n.fills);
@@ -416,7 +416,7 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
       }
       const o = mk(type, box, n);
       if (type === 'frame') { o.name = n.name; }
-      o.fill = solid(n.fills) || (type === 'frame' ? '#FFFFFF' : 'none');
+      o.fill = solid(n.fills) || (type === 'frame' && vis(n.fills).length ? '#FFFFFF' : 'none'); // a frame with no fill is see-through in Figma
       o.stroke = solid(n.strokes) || 'none'; o.sw = typeof n.strokeWeight === 'number' ? n.strokeWeight : 1;
       if (type !== 'ellipse') radiiOf(n, o);
       if (type === 'frame' && n.clipsContent) o.clip = true;
@@ -483,7 +483,7 @@ function structure(outFiles, ctx, doc) {
     if (n.type === 'COMPONENT' && it.type === 'frame') { it.component = true; st['components kept as components']++;
       const par = ctx.parentOf.get(n.id); if (par && par.type === 'COMPONENT_SET') { it.set = idFor(par.id); it.vname = n.name.split(',').map(s => s.split('=').pop().trim()).join(', '); } }
     const par = ctx.parentOf.get(n.id);
-    if (par && /^(FRAME|COMPONENT|INSTANCE|COMPONENT_SET)$/.test(par.type) && (!par.layoutMode || par.layoutMode === 'NONE') && n.constraints) {
+    if (par && /^(FRAME|COMPONENT|INSTANCE|COMPONENT_SET|SLOT)$/.test(par.type) && (!par.layoutMode || par.layoutMode === 'NONE') && n.constraints) {
       const h = CONH[n.constraints.horizontal], v = CONV[n.constraints.vertical]; if (h || v) { it.con = { ...(h ? { h } : {}), ...(v ? { v } : {}) }; st['constraints kept']++; } }
   }
   // auto layout: only where Driftboard's layout lands every child exactly where Figma has it

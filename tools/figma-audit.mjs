@@ -92,7 +92,7 @@ function boardText(items, files) {
 
 // ---------- Figma document scan ----------
 const EMITS = /^(STICKY|SHAPE_WITH_TEXT|CONNECTOR|TABLE|RECTANGLE|ELLIPSE|SECTION|VECTOR|LINE|STAR|REGULAR_POLYGON|BOOLEAN_OPERATION|HIGHLIGHT|WASHI_TAPE|STAMP|WIDGET|EMBED|LINK_UNFURL|MEDIA|CODE_BLOCK)$/;
-const CONTAINER = /^(CANVAS|SECTION|FRAME|COMPONENT|COMPONENT_SET|INSTANCE|GROUP|TABLE)$/;
+const CONTAINER = /^(CANVAS|SECTION|FRAME|COMPONENT|COMPONENT_SET|INSTANCE|GROUP|TABLE|SLOT)$/;
 function scanDoc(doc, key, ids, corpus, rendered) {
   const r = { pages: 0, layers: 0, texts: 0, images: 0, missingLayers: [], missingText: [], features: {} };
   const feat = k => r.features[k] = (r.features[k] || 0) + 1;
