@@ -308,17 +308,19 @@ function layoutAll(){const frames=ctx.items.filter(f=>f.type==='frame'&&f.layout
   for(const f of [...frames].sort((a,b)=>D.get(b.id)-D.get(a.id)))hugSize(f);
   for(const f of [...frames].sort((a,b)=>D.get(a.id)-D.get(b.id)))placeKids(f)}
 // rows of a wrapping horizontal layout
-function wrapRows(f,ks){const pad=+f.layout.pad||0,gap=+f.layout.gap||0,max=Math.max(1,f.w-2*pad);const rows=[];let row=null;
+// padding: a number (all sides) or [top, right, bottom, left] like Figma's per-side padding
+function padOf(L){const p=L&&L.pad;if(Array.isArray(p)){const [t,r,b,l]=p.map(v=>+v||0);return{t,r,b,l}}const v=+p||0;return{t:v,r:v,b:v,l:v}}
+function wrapRows(f,ks){const P=padOf(f.layout),gap=+f.layout.gap||0,max=Math.max(1,f.w-P.l-P.r);const rows=[];let row=null;
   for(const k of ks){const b=bbox(k);if(!row||(row.items.length&&row.w+gap+b.w>max+.5)){row={items:[],w:0,h:0};rows.push(row)}row.w+=(row.items.length?gap:0)+b.w;row.h=Math.max(row.h,b.h);row.items.push(k)}return rows}
-function hugSize(f){const L=f.layout,hz=L.dir!=='v',pad=+L.pad||0,gap=+L.gap||0,ks=flowKids(f);const sw=sizing(f,'w'),sh=sizing(f,'h');if(sw!=='hug'&&sh!=='hug')return;
-  if(L.wrap&&hz){if(sh==='hug'){const rows=wrapRows(f,ks);const rg=L.rgap??gap;f.h=Math.max(1,rows.reduce((t,r)=>t+r.h,0)+rg*Math.max(0,rows.length-1)+pad*2)}return}
+function hugSize(f){const L=f.layout,hz=L.dir!=='v',P=padOf(L),gap=+L.gap||0,ks=flowKids(f);const sw=sizing(f,'w'),sh=sizing(f,'h');if(sw!=='hug'&&sh!=='hug')return;
+  if(L.wrap&&hz){if(sh==='hug'){const rows=wrapRows(f,ks);const rg=L.rgap??gap;f.h=Math.max(1,rows.reduce((t,r)=>t+r.h,0)+rg*Math.max(0,rows.length-1)+P.t+P.b)}return}
   const mA=hz?'w':'h',cA=hz?'h':'w';let main=0,cross=0;
   // a Fill layer inside a Hug frame counts at its current size (Figma treats it as Hug/Fixed there)
   for(const k of ks){const b=bbox(k);main+=b[mA];cross=Math.max(cross,b[cA])}
   main+=(L.justify==='between'?0:gap)*Math.max(0,ks.length-1);
-  if(sizing(f,mA)==='hug')f[mA]=Math.max(1,main+pad*2);if(sizing(f,cA)==='hug')f[cA]=Math.max(1,cross+pad*2)}
-function placeKids(f){const L=f.layout,hz=L.dir!=='v',pad=+L.pad||0,ks=flowKids(f);if(!ks.length)return;let gap=+L.gap||0;
-  const inner={x:f.x+pad,y:f.y+pad,w:Math.max(0,f.w-2*pad),h:Math.max(0,f.h-2*pad)};const mA=hz?'w':'h',cA=hz?'h':'w',mX=hz?'x':'y',cX=hz?'y':'x';
+  const pw=P.l+P.r,ph=P.t+P.b;if(sizing(f,mA)==='hug')f[mA]=Math.max(1,main+(hz?pw:ph));if(sizing(f,cA)==='hug')f[cA]=Math.max(1,cross+(hz?ph:pw))}
+function placeKids(f){const L=f.layout,hz=L.dir!=='v',P=padOf(L),ks=flowKids(f);if(!ks.length)return;let gap=+L.gap||0;
+  const inner={x:f.x+P.l,y:f.y+P.t,w:Math.max(0,f.w-P.l-P.r),h:Math.max(0,f.h-P.t-P.b)};const mA=hz?'w':'h',cA=hz?'h':'w',mX=hz?'x':'y',cX=hz?'y':'x';
   const crossPos=(cs,box)=>{let c=box[cX];if(L.align==='center')c+=(box[cA]-cs)/2;else if(L.align==='end')c+=box[cA]-cs;return c};
   if(L.wrap&&hz){const rows=wrapRows(f,ks);const rg=L.rgap??gap;let y=inner.y;
     for(const r of rows){let x=inner.x;const free=inner.w-r.w;if(L.justify==='center')x+=free/2;else if(L.justify==='end')x+=free;
@@ -1263,7 +1265,8 @@ function layoutHTML(f){if(f.instanceOf)return'';const L=f.layout;
   const b=(a,lbl,on,t)=>`<button data-act="${a}" class="${on?'on':''}" title="${t||''}">${lbl}</button>`;const j=L.justify||'start',hz=L.dir!=='v';
   return`<div class="sec"><h5>Auto layout <span>${b('layout-off','✕',0,'Remove auto layout')}</span></h5>
    <div class="btnrow">${b('ldir-v','↓ Vertical',L.dir==='v')}${b('ldir-h','→ Horizontal',hz&&!L.wrap)}${b('lwrap','↵ Wrap',L.wrap,'Horizontal, wrapping onto new rows')}</div>
-   <div class="row">${fld('↔','lgap',L.gap,'number','title="Gap between items"'+(j==='between'?' disabled':''))}${fld('▢','lpad',L.pad,'number','title="Padding"')}</div>
+   <div class="row">${fld('↔','lgap',L.gap,'number','title="Gap between items"'+(j==='between'?' disabled':''))}${fld('▢','lpad',Array.isArray(L.pad)?'':L.pad,'number','title="Padding (all sides)"'+(Array.isArray(L.pad)?' placeholder="Mixed"':''))}</div>
+   <div class="row">${(()=>{const P=padOf(L);return[['T','padT',P.t,'Top padding'],['R','padR',P.r,'Right padding'],['B','padB',P.b,'Bottom padding'],['L','padL',P.l,'Left padding']].map(([a,k,v,t])=>fld(a,k,v,'number',`title="${t}"`)).join('')})()}</div>
    <div class="btnrow"><span style="color:var(--muted);align-self:center;width:44px" title="Along the ${hz?'row':'column'}">Spread</span>${b('ljust-start',hz?'⇤':'⤒',j==='start','Packed at the start')}${b('ljust-center','↔',j==='center','Packed in the centre')}${b('ljust-end',hz?'⇥':'⤓',j==='end','Packed at the end')}${b('ljust-between','⇹',j==='between','Space between (auto gap)')}</div>
    <div class="btnrow"><span style="color:var(--muted);align-self:center;width:44px" title="Across the ${hz?'row':'column'}">Align</span>${b('lal-start',hz?'Top':'Left',(L.align||'start')==='start')}${b('lal-center','Centre',L.align==='center')}${b('lal-end',hz?'Bottom':'Right',L.align==='end')}</div></div>`}
 // Resizing (Fixed / Hug / Fill) for auto layout frames, instances and the layers inside auto layout
@@ -1374,6 +1377,7 @@ function inspInput(e,commit){const inp=e.target;const k=inp.dataset.k;if(!k)retu
     else if(k==='points'||k==='sides'){const n=parseInt(v);if(n>=3)it[k]=Math.min(24,n)}
     else if(k==='stype'){if(ALLSHAPES.includes(it.type)&&ALLSHAPES.includes(v))it.type=v}
     else if((k==='lgap'||k==='lpad')&&it.layout){const n=parseFloat(v);if(!isNaN(n))it.layout[k==='lgap'?'gap':'pad']=Math.max(0,n)}
+    else if(/^pad[TRBL]$/.test(k)&&it.layout){const n=parseFloat(v);if(!isNaN(n)){const P=padOf(it.layout);P['TRBL'.indexOf(k[3])>=0?'trbl'['TRBL'.indexOf(k[3])]:'t']=Math.max(0,n);it.layout.pad=P.t===P.r&&P.r===P.b&&P.b===P.l?P.t:[P.t,P.r,P.b,P.l]}}
     else if(k==='font'){it.font=v||undefined;if(it.type==='text')fitText(it)}
     else if(k==='fill'){if('fill' in it||['frame','table','code',...ALLSHAPES].includes(it.type))it.fill=v}
     else if(k==='stroke'){if(['frame','pen','connector','table','vector',...ALLSHAPES].includes(it.type))it.stroke=v}
