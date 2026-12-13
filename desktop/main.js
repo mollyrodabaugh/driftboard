@@ -125,7 +125,17 @@ function pickWebRoot() {
     for (const d of fs.readdirSync(webDir())) if (d !== cur.version && d !== 'current.json') fs.rmSync(path.join(webDir(), d), { recursive: true, force: true });
   } catch {}
 }
-async function checkForUpdate(manual) {
+// Checks run at start, every 15 minutes, when the window gets focus, and when the page asks (throttled).
+let checking = null, lastCheck = 0;
+function checkForUpdate(manual) {
+  if (checking) return manual ? checking.then(() => checkForUpdate(true)) : checking;
+  lastCheck = Date.now();
+  checking = doCheck(manual).finally(() => { checking = null; });
+  return checking;
+}
+const checkSoon = (minGap) => { if (Date.now() - lastCheck >= minGap) checkForUpdate(false); };
+const tellPending = () => { if (pendingUpdate && win && !win.isDestroyed()) win.webContents.send('update-ready', pendingUpdate, ''); };
+async function doCheck(manual) {
   try {
     const r = await net.fetch(FEED + 'manifest.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) throw new Error('update feed answered ' + r.status);
@@ -174,6 +184,7 @@ ipcMain.handle('import-pick', async () => {
 });
 ipcMain.handle('import-list', (_e, root) => fs.existsSync(root) ? listImport(root) : null);
 ipcMain.handle('restart-app', () => { app.relaunch(); app.quit(); });
+ipcMain.handle('update-check', () => { checkSoon(60 * 1000); return pendingUpdate; });
 ipcMain.handle('app-version', () => ({ shell: app.getVersion(), web: webVersion, pending: pendingUpdate }));
 
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
@@ -205,7 +216,9 @@ app.whenReady().then(() => {
     { label: 'Help', submenu: [{ label: `Driftboard ${app.getVersion()}`, enabled: false }, { label: 'Check for updates…', click: () => checkForUpdate(true) }] }
   ]));
   createWindow();
-  win.webContents.once('did-finish-load', () => { setTimeout(showLibNote, 800); setTimeout(() => checkForUpdate(false), 5000); });
-  setInterval(() => checkForUpdate(false), 6 * 3600 * 1000);
+  win.webContents.once('did-finish-load', () => { setTimeout(showLibNote, 800); setTimeout(() => checkForUpdate(false), 1500); });
+  win.webContents.on('did-finish-load', tellPending); // a reloaded page still hears about a downloaded update
+  win.on('focus', () => checkSoon(2 * 60 * 1000));
+  setInterval(() => checkForUpdate(false), 15 * 60 * 1000);
 });
 app.on('window-all-closed', () => app.quit());

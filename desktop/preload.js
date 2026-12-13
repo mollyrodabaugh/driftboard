@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld('driftNative', {
   pickImportFolder: () => ipcRenderer.invoke('import-pick'),
   listImportFolder: (root) => ipcRenderer.invoke('import-list', root),
   versions: () => ipcRenderer.invoke('app-version'),
+  checkUpdates: () => ipcRenderer.invoke('update-check'),
   onUpdateReady: (cb) => ipcRenderer.on('update-ready', (_e, v, notes) => cb(v, notes))
 });
