@@ -190,6 +190,7 @@ function noSoftWraps(o, lhPx) {
   return o.h > 0 && lh > 0 && Math.round(o.h / lh) <= hard;
 }
 // FigJam stickies and shapes: REST omits their text style; sizes come from a Plugin API scan (all were Inter Medium, 150%, -1.1%)
+let VARS = {}; try { VARS = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'variables.patch.json'), 'utf8')); } catch { } // {fileKey: {variableId: 'Collection/name'}} read with the plugin API (the REST variables API needs Enterprise)
 let FJTEXT = {}; try { FJTEXT = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'figjam-text.patch.json'), 'utf8')); } catch { }
 function figjamText(fileKey, n, o) {
   if (n.style && n.style.fontFamily) return;
@@ -414,7 +415,7 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         kids(n, o.id); return;
       }
       const o = mk(type, box, n);
-      if (type === 'frame') { o.name = n.name; if (kind === 'design' && (T === 'COMPONENT' || T === 'COMPONENT_SET')) ctx.note('components became plain frames'); }
+      if (type === 'frame') { o.name = n.name; }
       o.fill = solid(n.fills) || (type === 'frame' ? '#FFFFFF' : 'none');
       o.stroke = solid(n.strokes) || 'none'; o.sw = typeof n.strokeWeight === 'number' ? n.strokeWeight : 1;
       if (type !== 'ellipse') radiiOf(n, o);
@@ -470,7 +471,7 @@ function simLayout(fr, L, ks) {
   return { box, out };
 }
 function structure(outFiles, ctx, doc) {
-  const st = { 'components kept as components': 0, 'instances kept as linked instances': 0, 'instances left as plain copies (they differ from their component in ways Driftboard can\'t express)': 0, 'auto layout kept': 0, 'auto layout left as fixed positions (Driftboard would place things differently)': 0, 'constraints kept': 0, 'shared styles kept': 0 };
+  const st = { 'components kept as components': 0, 'instances kept as linked instances': 0, 'instances left as plain copies (they differ from their component in ways Driftboard can\'t express)': 0, 'auto layout kept': 0, 'auto layout left as fixed positions (Driftboard would place things differently)': 0, 'constraints kept': 0, 'shared styles kept': 0, 'colour variables kept as styles': 0, 'prototype links saved (not playable yet)': 0 };
   const lists = outFiles.map(o => o.items);
   const where = new Map(); lists.forEach(L => L.forEach(it => where.set(it.id, { it, L })));
   const nodeOf = id => ctx.nodes.get(id);
@@ -589,6 +590,16 @@ function structure(outFiles, ctx, doc) {
     if (sy.stroke) { const id = cs(sy.stroke, it.stroke); if (id) { it.strokeStyle = id; st['shared styles kept']++; } }
     if (sy.text && it.type === 'text' && S[sy.text]) { const id = 'st_' + hashId(sy.text); if (!texts.has(id)) { const t = { id, name: S[sy.text].name }; for (const k of ['font', 'weight', 'fs', 'lh', 'lhp', 'ls', 'italic', 'case']) if (it[k] !== undefined) t[k] = it[k]; texts.set(id, t); } it.textStyle = id; st['shared styles kept']++; }
   }
+  // colour variables: Driftboard has no variables, so each becomes a colour style with the variable's name
+  const VV = VARS[ctx.fileKey] || {};
+  const vs = (vid, v) => { const name = VV[vid]; if (!name || typeof v !== 'string' || !/^#[0-9a-f]{6,8}$/i.test(v)) return null; const id = 'sv_' + hashId(vid); if (!colors.has(id)) colors.set(id, { id, name, value: v }); return id; };
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); const bv = n && n.boundVariables; if (!bv) continue;
+    const fv = (bv.fills || [])[0], sv = (bv.strokes || [])[0];
+    if (fv && fv.id) { if (n.type === 'TEXT') { if (!it.inkStyle) { const id = vs(fv.id, it.ink); if (id) { it.inkStyle = id; st['colour variables kept as styles']++; } } } else if (!it.fillStyle) { const id = vs(fv.id, it.fill); if (id) { it.fillStyle = id; st['colour variables kept as styles']++; } } }
+    if (sv && sv.id && !it.strokeStyle) { const id = vs(sv.id, it.stroke); if (id) { it.strokeStyle = id; st['colour variables kept as styles']++; } } }
+  // prototype links, kept for a future prototype player (Driftboard can't play them yet)
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (!n || !n.interactions || !n.interactions.length) continue;
+    it.proto = n.interactions.map(x => ({ trigger: x.trigger, actions: (x.actions || []).map(a => a && a.destinationId ? { ...a, destinationId: idFor(a.destinationId) } : a) })); st['prototype links saved (not playable yet)']++; }
   if (colors.size || texts.size) outFiles[0].styles = { colors: [...colors.values()], texts: [...texts.values()] };
   return st;
 }
@@ -630,11 +641,13 @@ async function convertFile(f, folderId, dir) {
     const st = structure(outFiles, ctx, doc);
     for (const [k, v] of Object.entries(st)) if (v) ctx.note(`${k}: ${v}`);
     if (outFiles.length > 1) { // one file with pages, like Figma (replaces the one-board-per-page boards of earlier conversions)
-      const pg = pages.map((p, i) => ({ id: 'pg_' + p.id.replace(/\W/g, '_'), name: p.name, ...(i ? { items: outFiles[i].items } : {}) }));
+      const flows = p => (p.flowStartingPoints || []).length ? { flows: p.flowStartingPoints.map(x => ({ name: x.name, start: idOf(f.key, x.nodeId) })) } : {};
+      const pg = pages.map((p, i) => ({ id: 'pg_' + p.id.replace(/\W/g, '_'), name: p.name, ...flows(p), ...(i ? { items: outFiles[i].items } : {}) }));
       const one = { id: 'fg' + f.key, kind, name: f.name, folder: folderId, updated, view: null, zorder: 'list', page: 0, pages: pg, items: outFiles[0].items, replaces: outFiles.map(o => o.id) };
       if (outFiles[0].styles) one.styles = outFiles[0].styles;
       outFiles.length = 0; outFiles.push(one);
     }
+    else if (pages[0] && (pages[0].flowStartingPoints || []).length) outFiles[0].flows = pages[0].flowStartingPoints.map(x => ({ name: x.name, start: idOf(f.key, x.nodeId) }));
     const live = new Set(outFiles.flatMap(o => [...(o.items || []), ...(o.pages || []).flatMap(p => p.items || [])]));
     ctx.images = ctx.images.filter(x => live.has(x.item)); ctx.rasters = ctx.rasters.filter(x => live.has(x.item));
   }

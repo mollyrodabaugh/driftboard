@@ -137,7 +137,7 @@ async function storeAsset(blob,nameHint){const base=(nameHint||'').split('/').po
   if(!knownAssets.has(name)){const type=EXT_TYPE[ext]||blob.type||'application/octet-stream';if(blob.type!==type)blob=new Blob([blob],{type});await DB.batch([['asset:'+name,blob]]);knownAssets.add(name)}
   return'assets/'+name}
 async function dataToAsset(v){return storeAsset(await (await fetch(v)).blob())}
-function itemLists(f){return f.slides?f.slides.map(s=>s.items):[f.items||[]]}
+function itemLists(f){return f.slides?f.slides.map(s=>s.items):[f.items||[],...(f.pages||[]).filter((p,i)=>i!==(f.page||0)&&Array.isArray(p.items)).map(p=>p.items)]}
 function imageRefs(f,fn){for(const list of itemLists(f))for(const it of list){if(it.type==='image')fn(it,'src');else if(it.type==='link'&&it.image)fn(it,'image')}}
 // move data: images into the asset store, and resolve relative paths with lookup(path) -> Blob|null. Returns how many could not be found.
 async function internalize(f,lookup,onImage){let missing=0,changed=false;const jobs=[];imageRefs(f,(it,k)=>jobs.push([it,k]));
@@ -151,7 +151,7 @@ async function internalize(f,lookup,onImage){let missing=0,changed=false;const j
 // remove folders (from the given set, or all if none given) that hold no files at any depth
 function pruneEmptyFolders(only){const used=new Set();for(const f of S.files){let id=f.folder,n=0;while(id&&n++<50){used.add(id);const fo=folderById(id);id=fo&&fo.parent}}
   const before=S.folders.length;S.folders=S.folders.filter(fo=>used.has(fo.id)||(only&&!only.has(fo.id)));if(homeView.folder&&!folderById(homeView.folder))homeView.folder=null;return before-S.folders.length}
-function contentHash(f){const t=JSON.stringify([f.items||null,f.slides||null]);let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(36)+':'+t.length}
+function contentHash(f){const t=JSON.stringify(f.pages?[f.pages.map((p,i)=>i===(f.page||0)?f.items:(p.items||null)),f.slides||null]:[f.items||null,f.slides||null]);let h=0x811c9dc5;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)}return(h>>>0).toString(36)+':'+t.length}
 function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(r.error);r.readAsDataURL(b)})}
 // make sure every asset used by a file is loaded (for exports)
 async function ensureAssets(f){const ns=new Set();imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))});await Promise.all([...ns].map(loadAsset))}
@@ -917,7 +917,7 @@ const COLOR_REF={fill:'fillStyle',stroke:'strokeStyle',ink:'inkStyle'};
 function stylesOf(f){f=f||file;if(!f)return{colors:[],texts:[]};const s=f.styles||(f.styles={});s.colors=s.colors||[];s.texts=s.texts||[];return s}
 const colorStyle=id=>stylesOf().colors.find(c=>c.id===id);
 const textStyle=id=>stylesOf().texts.find(t=>t.id===id);
-function fileItemLists(f){f=f||file;return f?(f.slides?f.slides.map(s=>s.items):[f.items||[]]):[]}
+function fileItemLists(f){f=f||file;return f?itemLists(f):[]}
 function unlink(it,key){if(COLOR_REF[key])delete it[COLOR_REF[key]];else if(TEXT_STYLE_KEYS.includes(key)||key==='bold')delete it.textStyle}
 function setColorStyle(its,key,id){const c=colorStyle(id);if(!c)return;for(const i of its){i[key]=clone(c.value);i[COLOR_REF[key]]=id}}
 function textStyleProps(t,it){for(const k of TEXT_STYLE_KEYS){if(t[k]===undefined||t[k]===null||t[k]==='')delete it[k];else it[k]=t[k]}it.bold=(+t.weight||400)>=600;if(it.runs)it.runs.forEach(r=>{for(const k of['font','weight','fs','italic','bold'])delete r[k]});if(t.font)ensureFont(t.font)}
