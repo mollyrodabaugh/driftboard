@@ -238,3 +238,11 @@ body:not(.native) .only-native{display:none!important}
 #overlay .ruler text{font-family:-apple-system,Segoe UI,Roboto,sans-serif}
 .row.stop .fld b:empty{display:none}
 .row.stop .fld input{padding-left:6px;padding-right:2px}
+.askOv{position:fixed;inset:0;background:rgba(20,18,15,.35);z-index:95;display:flex;align-items:center;justify-content:center}
+.askBox{background:#fff;border-radius:14px;box-shadow:var(--shadow);width:min(380px,92vw);padding:16px;display:flex;flex-direction:column;gap:10px}
+.askBox label{font-size:14px;font-weight:600}
+.askBox input{font:inherit;font-size:15px;padding:8px 10px;border:1px solid #d9d4ca;border-radius:8px;outline:none}
+.askBox input:focus{border-color:var(--ink)}
+.askBox .acts{display:flex;justify-content:flex-end;gap:8px}
+.askBox .acts button{background:#f1eee8;padding:0 16px;height:34px;border-radius:8px}
+.askBox .acts button.pri{background:var(--ink);color:#fff}
