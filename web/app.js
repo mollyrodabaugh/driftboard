@@ -446,7 +446,18 @@ function paraHTML(it){const hasLists=Array.isArray(it.lines)&&it.lines.some(Bool
       return`<div style="${st}position:relative;padding-left:${(ind+1)*1.5}em"><span style="position:absolute;left:${ind*1.5}em;width:1.3em;text-align:right">${mark}</span>${h||'&#8203;'}</div>`}
     counters.length=0;return`<div style="${st}${ind?`padding-left:${ind*1.5}em;`:''}">${h||'&#8203;'}</div>`}).join('')}
 const inscribed=it=>{const k=it.type==='diamond'?.5:Math.SQRT1_2,w=it.w*k,h=it.h*k;return{x:it.x+(it.w-w)/2,y:it.y+(it.h-h)/2,w,h}};
+function greekText(it,box,fs){const t=it.text==null?'':String(it.text);if(!t.trim())return'';
+  const lh=fs*1.35,cw=fs*.5,W=Math.max(box.w,1),per=it.nowrap?1e9:Math.max(1,Math.floor(W/cw)),al=it.align||'left';
+  let y=box.y,h='',n=0;const yMax=box.y+Math.max(box.h,lh)+lh*.5;
+  for(const para of t.split('\n')){let rem=para.trim().length;if(!rem){y+=lh;continue}
+    while(rem>0&&y<yMax&&n<60){const k=Math.min(rem,per);rem-=k;const w=Math.min(W,k*cw);const x=al==='center'?box.x+(W-w)/2:al==='right'?box.x+W-w:box.x;
+      h+=`M${x} ${y+lh*.3}h${w}v${lh*.4}h${-w}z`;y+=lh;n++}
+    if(y>=yMax||n>=60)break}
+  const ink=it.ink||(it.runs||[]).map(r=>r.ink).find(Boolean)||'#1f1d1a';
+  return h?`<path d="${h}" fill="${esc(ink)}" opacity=".3"/>`:''}
 function textBlock(it,cls,fs,box){box=box||it;const al=it.align?`text-align:${it.align};`:'';const va=it.valign?`justify-content:${{top:'flex-start',middle:'center',bottom:'flex-end'}[it.valign]};`:'';
+  // far zoom: text under ~1px tall is drawn as faint bars, one per line (laying out thousands of unreadable text boxes was slow)
+  if(lodZ&&cls==='plain'&&Math.max(fs,...(it.runs||[]).map(r=>+r.fs||0))*lodZ<1.2)return greekText(it,box,fs);
   const ff=fontCSS(it);
   return`<foreignObject x="${box.x}" y="${box.y}" width="${Math.max(box.w,1)}" height="${Math.max(box.h,1)}" style="overflow:visible"><div xmlns="http://www.w3.org/1999/xhtml" class="txt ${cls}" style="font-size:${fs}px;${it.italic?'font-style:italic;':''}${al}${va}${ff}${typoCSS(it)}color:${it.ink||'#1f1d1a'}">${it.nowrap?`<div style="flex-shrink:0;white-space:pre">${paraHTML(it)}</div>`:paraHTML(it)}</div></foreignObject>`}
 const FONTS={serif:"Georgia,'Times New Roman',serif",mono:'ui-monospace,Menlo,Consolas,monospace'};
@@ -515,6 +526,8 @@ function fxDefs(it){let d='';const f=it.fill;
   if(f&&typeof f==='object'&&f.stops){const stops=f.stops.map(s=>`<stop offset="${+s.at||0}" stop-color="${esc(s.color)}"/>`).join('');
     d+=f.type==='radial'?`<radialGradient id="gr${it.id}" cx="${f.cx??.5}" cy="${f.cy??.5}" r="${f.r??.5}">${stops}</radialGradient>`:`<linearGradient id="gr${it.id}" gradientTransform="rotate(${+f.angle||0} .5 .5)">${stops}</linearGradient>`}
   const sh=Array.isArray(it.shadow)?it.shadow:it.shadow?[it.shadow]:[];
+  // far zoom: a shadow or blur smaller than half a screen pixel can't be seen, and each filter is costly to draw
+  if(lodZ&&(sh.length||it.blur)&&Math.max(+it.blur||0,...sh.map(s=>Math.abs(+s.x||0)+Math.abs(+s.y||0)+(+s.blur||0)+Math.abs(+s.spread||0)))*lodZ<.5)return d;
   if(sh.length||it.blur){let p='',m='',mi='';sh.forEach((s,i)=>{const c=esc(s.color||'rgba(0,0,0,.25)'),bl=(+s.blur||0)/2,dx=+s.x||0,dy=+s.y||0;
       if(s.inner){p+=`<feFlood flood-color="${c}" result="if${i}"/><feComposite in="if${i}" in2="SourceAlpha" operator="out" result="io${i}"/><feOffset in="io${i}" dx="${dx}" dy="${dy}" result="ix${i}"/><feGaussianBlur in="ix${i}" stdDeviation="${bl}" result="ib${i}"/><feComposite in="ib${i}" in2="SourceAlpha" operator="in" result="s${i}"/>`;mi+=`<feMergeNode in="s${i}"/>`}
       else{p+=`<feGaussianBlur in="SourceAlpha" stdDeviation="${bl}" result="b${i}"/><feOffset in="b${i}" dx="${dx}" dy="${dy}" result="o${i}"/><feFlood flood-color="${c}"/><feComposite in2="o${i}" operator="in" result="s${i}"/>`;m+=`<feMergeNode in="s${i}"/>`}});
@@ -610,8 +623,12 @@ function itemSVG0(it){
     case'vector':{const vw=+it.vw||0,vh=+it.vh||0,sx=vw>0?it.w/vw:1,sy=vh>0?it.h/vh:1,ks=Math.sqrt(Math.abs(sx*sy))||1;
       const tf=`translate(${it.x-(+it.vx||0)*sx} ${it.y-(+it.vy||0)*sy}) scale(${sx} ${sy})`,F=fillOf(it,'none'),S=it.stroke&&it.stroke!=='none'?esc(it.stroke):'';
       const rule=p=>p.rule==='evenodd'?' fill-rule="evenodd"':'';let g='';
-      for(const p of it.paths||[])g+=`<path d="${esc(p.d)}"${rule(p)} fill="${F}"${!it.outline&&S&&it.sw?` stroke="${S}" stroke-width="${(+it.sw)/ks}" stroke-linejoin="round"`:''}/>`;
-      if(S)for(const p of it.outline||[])g+=`<path d="${esc(p.d)}"${rule(p)} fill="${S}" stroke="transparent" stroke-width="${10/ks}"/>`;
+      // far zoom: detailed paths are thinned to about a screen pixel (see vecLod)
+      const tol=lodZ?.6/(lodZ*ks):0,D=p=>tol>=.5?lodD(p,tol):p.d;
+      if(lodZ&&Math.max(it.w,it.h)*lodZ<.35&&!sel.has(it.id))return'';
+      for(const p of it.paths||[])g+=`<path d="${esc(D(p))}"${rule(p)} fill="${F}"${!it.outline&&S&&it.sw?` stroke="${S}" stroke-width="${(+it.sw)/ks}" stroke-linejoin="round"`:''}/>`;
+      if(S){const hair=tol>=.5&&(+it.sw||0)*lodZ<.15;
+        for(const p of it.outline||[])g+=hair?`<path d="${esc(D(p))}" fill="none" stroke="${S}" stroke-width="${1/(lodZ*ks)}" stroke-opacity="${Math.min(1,Math.max(.05,(+it.sw||1)*lodZ*1.5)).toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="${esc(D(p))}"${rule(p)} fill="${S}" stroke="transparent" stroke-width="${10/ks}"/>`}
       return`<g ${id}${op}><g transform="${tf}">${g}</g></g>`}
     case'triangle':case'triangleDown':case'star':case'polygon':case'hexagon':case'parallelogram':case'trapezoid':case'arrowRight':case'arrowLeft':case'chevron':case'plus':case'cylinder':case'queue':case'file':case'folder':case'document':case'documents':case'process':case'storage':case'manualInput':case'shield':case'speech':case'junction':case'or':{
       const F=fillOf(it,'none'),S=strokeAttr(it,jamStroke),deco=shapeDeco(it);
@@ -643,6 +660,41 @@ function itemSVG0(it){
   }
   return'';
 }
+/* ---------- far-zoom detail for vector paths ----------
+   Pen strokes imported from FigJam carry their outline as huge path data (one board had 115 MB of it).
+   When zoomed out, each path is drawn from a thinned copy with points about a screen pixel apart, made once per
+   path and zoom step and kept in memory. Exports and close-up views always use the full path. */
+const lodCache=new WeakMap();
+function lodD(p,tol){const d=p.d;if(typeof d!=='string'||d.length<600)return d;
+  const step=Math.pow(2,Math.floor(Math.log2(tol)));let c=lodCache.get(p);if(!c){c=new Map();lodCache.set(p,c)}
+  let r=c.get(step);if(r===undefined){r=thinPath(d,step);if(r==null||r.length>=d.length*.9)r=d;c.set(step,r)}return r}
+// returns thinned d (string) or null if the path uses commands we don't simplify
+function thinPath(d,t){const n=d.length;let i=0;const t2=t*t;
+  const dec=t>=8?0:t>=0.8?1:t>=.08?2:3;const m=Math.pow(10,dec);const R=v=>Math.round(v*m)/m;
+  let out='',cmd='',lx=0,ly=0,kx=0,ky=0,sx=0,sy=0,sub='',cnt=0,minx=0,maxx=0,miny=0,maxy=0;
+  const nums=[];
+  function num(){while(i<n){const c=d.charCodeAt(i);if(c===32||c===44||c===10||c===13||c===9)i++;else break}
+    if(i>=n)return NaN;const c=d.charCodeAt(i);if(!(c===45||c===43||c===46||(c>=48&&c<=57)))return NaN;
+    const s=i;i++;let seenDot=c===46,seenE=false;while(i<n){const k=d.charCodeAt(i);if(k>=48&&k<=57)i++;else if(k===46&&!seenDot&&!seenE){seenDot=true;i++}else if((k===101||k===69)&&!seenE){seenE=true;i++;const q=d.charCodeAt(i);if(q===45||q===43)i++}else break}
+    return +d.slice(s,i)}
+  function flush(close){if(!sub)return;if(cnt>1||close)out+=sub+(close?'Z':'');else out+=sub+`L${R(kx)} ${R(ky)}`;sub='';cnt=0}
+  function keep(x,y,c){const dx=x-kx,dy=y-ky;if(dx*dx+dy*dy<t2)return;kx=x;ky=y;cnt++;
+    sub+=c?`C${R(c[0])} ${R(c[1])} ${R(c[2])} ${R(c[3])} ${R(x)} ${R(y)}`:`L${R(x)} ${R(y)}`}
+  while(i<n){const c=d.charCodeAt(i);
+    if(c===32||c===44||c===10||c===13||c===9){i++;continue}
+    if((c>=65&&c<=90)||(c>=97&&c<=122)){cmd=d[i];i++;
+      if(cmd==='Z'||cmd==='z'){flush(true);lx=sx;ly=sy;kx=sx;ky=sy;continue}
+      if('MLCQ'.indexOf(cmd)<0)return null;}
+    else if(!cmd)return null;
+    if(cmd==='M'){const x=num(),y=num();if(isNaN(y))return null;flush(false);sx=lx=kx=x;sy=ly=ky=y;sub=`M${R(x)} ${R(y)}`;cnt=0;cmd='L';continue}
+    if(cmd==='L'){const x=num(),y=num();if(isNaN(y))return null;keep(x,y);lx=x;ly=y;continue}
+    if(cmd==='C'){const a=num(),b=num(),e=num(),f=num(),x=num(),y=num();if(isNaN(y))return null;
+      const dx=x-kx,dy=y-ky;if(dx*dx+dy*dy>=16*t2)keep(x,y,[a,b,e,f]);else keep(x,y);lx=x;ly=y;continue}
+    if(cmd==='Q'){const a=num(),b=num(),x=num(),y=num();if(isNaN(y))return null;
+      const dx=x-kx,dy=y-ky;if(dx*dx+dy*dy>=16*t2)keep(x,y,[kx+2/3*(a-kx),ky+2/3*(b-ky),x+2/3*(a-x),y+2/3*(b-y)]);else keep(x,y);lx=x;ly=y;continue}
+    return null}
+  flush(false);return out}
+
 // Section title ink: the preset fills keep their tinted ink; any other colour gets light or dark text by contrast.
 function solidOf(f){if(f&&typeof f==='object'){const st=f.stops||[];return st.length?st[Math.floor(st.length/2)].color:null}return f}
 function rgbOf(c){if(typeof c!=='string')return null;c=c.trim();let m=c.match(/^#([0-9a-f]{3,8})$/i);
@@ -1933,7 +1985,8 @@ function openFile(id){endEdit();stopZoom();if(file&&S.active!=='home')file.view=
   sel.clear();updUndo();lastLeftKey=lastRightKey='';
   document.title=file.name+' · Driftboard';
   if(file.view)view={...file.view};else{view={x:innerWidth/2,y:innerHeight/2,z:1};requestAnimationFrame(fit)}
-  renderTabs();save();render();prefetchPreviews(file)}
+  // opening only touches the small 'meta' record: re-saving a big board here took seconds and made its Home card redraw
+  renderTabs();applyLayouts();persist();render();prefetchPreviews(file)}
 function goHome(){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
 function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;if(S.active===id&&file){file.view={...view}}S.open.splice(i,1);
   if(S.active===id){const next=S.open[i]||S.open[i-1];if(next)openFile(next);else goHome()}else renderTabs();persist()}
@@ -2001,11 +2054,11 @@ function fontEmbed(fam){if(fontEmbeds.has(fam))return fontEmbeds.get(fam);
   fontEmbeds.set(fam,p);return p}
 async function thumbFontCss(f){const fams=fontsOf(f);if(!fams.length)return'';if(window.driftNative&&!localFonts)await loadLocalFonts();
   return(await Promise.all(fams.map(fontEmbed))).join('')}
-function boardSVG(f,plan,css){const m=mode;mode=f.kind;noAssets=true;zFile=f;
+function boardSVG(f,plan,css){const m=mode;mode=f.kind;noAssets=true;zFile=f;lodZ=plan.sc;// card scale: far-zoom detail (thinned paths)
   try{const{vb,W,H,list}=plan;const body=(f.kind==='present'?`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${f.slides[0].bg||'#fff'}"/>`:'')+sceneSVG(list);
     if(thumbCss==null)thumbCss=exportCss();
     return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${css||''}${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
-  finally{mode=m;noAssets=false;zFile=null}}
+  finally{mode=m;noAssets=false;zFile=null;lodZ=0}}
 async function makeBoardThumb(f){const key=thumbKey(f);await loadHave();
   const plan=thumbPlan(f);if(!plan)return'';const{ras,vec}=thumbImages(f,plan.sc);const names=ras.map(x=>x.n);const ready=names.every(n=>prevHave.mini.has(n));
   const rec=await DB.get('bthumb:'+f.id).catch(()=>null);
