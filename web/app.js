@@ -61,7 +61,8 @@ const DB={
   getMany(ks){return new Promise((res,rej)=>{const out=new Array(ks.length);if(!ks.length)return res(out);const t=this.db.transaction('kv');const st=t.objectStore('kv');ks.forEach((k,i)=>{st.get(k).onsuccess=e=>{out[i]=e.target.result}});t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
   keys(prefix){return new Promise((res,rej)=>{if(!this.db)return res([]);const r=this.db.transaction('kv').objectStore('kv').getAllKeys(IDBKeyRange.bound(prefix,prefix+'\uffff'));r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})},
   set(k,v){return this.batch([[k,v]])},
-  batch(puts,dels=[]){return new Promise((res,rej)=>{if(!this.db)return res();const t=this.db.transaction('kv','readwrite');const st=t.objectStore('kv');for(const [k,v] of puts)st.put(v,k);for(const k of dels)st.delete(k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('storage full?'))})}
+  batch(puts,dels=[]){return new Promise((res,rej)=>{if(!this.db)return res();const t=this.db.transaction('kv','readwrite');const st=t.objectStore('kv');for(const [k,v] of puts)st.put(v,k);for(const k of dels)st.delete(k);// a key or an IDBKeyRange
+t.oncomplete=()=>res();t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('storage full?'))})}
 };
 
 
@@ -157,7 +158,8 @@ function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader(
 async function ensureAssets(f){const ns=new Set();imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))});await Promise.all([...ns].map(loadAsset))}
 // swap object URLs in exported markup for data: URLs so the export stands alone
 async function inlineAssets(str){const urls=[...new Set(str.match(/blob:[^"'\s)<>]+/g)||[])];for(const u of urls){const n=urlToAsset.get(u);if(!n)continue;const b=await DB.get('asset:'+n);if(b)str=str.split(u).join(await blobToDataURL(b))}return str}
-async function gcAssets(){const used=new Set();for(const f of S.files)imageRefs(f,(it,k)=>{if(isAsset(it[k]))used.add(it[k].slice(7))});
+async function gcAssets(){if(lazyFiles.size)return;// never while some board's content isn't read: its images would look unused
+  const used=new Set();for(const f of S.files)imageRefs(f,(it,k)=>{if(isAsset(it[k]))used.add(it[k].slice(7))});
   const keys=await DB.keys('asset:');keys.forEach(k=>knownAssets.add(k.slice(6)));const dead=keys.filter(k=>!used.has(k.slice(6)));
   const deadT=[...(await DB.keys('thumb:')).filter(k=>!used.has(k.slice(6))),...(await DB.keys('mini:')).filter(k=>!used.has(k.slice(5)))];if(dead.length||deadT.length){await DB.batch([],[...dead,...deadT]);dead.forEach(k=>knownAssets.delete(k.slice(6)))}}
 /* --- zip (backups with an assets/ folder) --- */
@@ -206,24 +208,69 @@ function save(){if(!file||S.active==='home')return;dirtyIds.add(file.id);if(!act
 const savedIds=new Set(),dirtyIds=new Set();const META_KEYS=['id','kind','name','folder','updated','view'];
 // panning/zooming only touches the small 'meta' record, not the board itself
 function saveView(){if(!file||S.active==='home')return;file.view={...view};clearTimeout(saveT);saveT=setTimeout(persist,500)}
+/* Big boards are stored in parts: the board record holds everything but `items`, which go in 'items:<id>:<00000>' records of
+   1,000 items each. A save rewrites only the parts whose items changed (checked against copies of what was last written),
+   so an edit on a 120 MB board writes kilobytes instead of the whole board. Small boards keep everything in one record. */
+const PART=1000,PART_MIN=3000;const savedParts=new Map();
+const partKey=(id,i)=>'items:'+id+':'+String(i).padStart(5,'0');
+const partsFrom=(id,i)=>IDBKeyRange.bound(partKey(id,i),'items:'+id+':￿');
+function bodyPuts(f,puts,dels,done){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];const L=f.items;
+  if(!Array.isArray(L)||L.length<PART_MIN){puts.push(['file:'+f.id,c]);dels.push(partsFrom(f.id,0));done.push(()=>savedParts.delete(f.id));return}
+  delete c.items;const n=Math.ceil(L.length/PART);c.itemParts=n;const old=savedParts.get(f.id)||[],now=[];
+  for(let i=0;i<n;i++){const part=L.slice(i*PART,(i+1)*PART),o=old[i];
+    if(o&&o.length===part.length&&part.every((it,j)=>sameItem(it,o[j]))){now.push(o);continue}
+    puts.push([partKey(f.id,i),part]);now.push(part.map(cpItem))}
+  dels.push(partsFrom(f.id,n));puts.push(['file:'+f.id,c]);done.push(()=>savedParts.set(f.id,now))}
 function persist(){S.mode=mode;
   const meta={v:3,pruned151:S.pruned151,folders:S.folders,open:S.open,active:S.active,grid:S.grid,rulers:S.rulers,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);return m})};
-  const puts=[['meta',meta]];const ids=new Set();
-  for(const f of S.files){ids.add(f.id);if(!savedIds.has(f.id)||dirtyIds.has(f.id)){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];puts.push(['file:'+f.id,c])}}
-  const dels=[...savedIds].filter(id=>!ids.has(id)).flatMap(id=>['file:'+id,'bthumb:'+id]);
-  const wrote=puts.slice(1).map(p=>p[0].slice(5));dirtyIds.clear();
-  return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));dels.forEach(k=>k.startsWith('file:')&&savedIds.delete(k.slice(5)))}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
+  const puts=[['meta',meta]];const ids=new Set(),dels=[],done=[],wrote=[];
+  for(const f of S.files){ids.add(f.id);if(lazyFiles.has(f))continue;if(!savedIds.has(f.id)||dirtyIds.has(f.id)){bodyPuts(f,puts,dels,done);wrote.push(f.id)}}
+  const gone=[...savedIds].filter(id=>!ids.has(id));for(const id of gone)dels.push('file:'+id,'bthumb:'+id,partsFrom(id,0));
+  dirtyIds.clear();
+  return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));done.forEach(fn=>fn());gone.forEach(id=>{savedIds.delete(id);savedParts.delete(id)})}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
+// a board's stored content (its parts put back together), or null
+async function loadBody(id){const c=await DB.get('file:'+id);if(!c)return null;
+  if(c.itemParts){const ks=[];for(let i=0;i<c.itemParts;i++)ks.push(partKey(id,i));const parts=await DB.getMany(ks);
+    if(parts.some(x=>!Array.isArray(x)))throw new Error('part of this board is missing from storage');
+    c.items=[].concat(...parts);savedParts.set(id,parts.map(x=>x.map(cpItem)));delete c.itemParts}
+  return c}
+/* Start-up reads only the board list and the board that was open. Other boards' content loads in the background right
+   after, one at a time, or at once when something needs it (opening, its Home card, export, import). */
+const lazyFiles=new Set(),bodyLoads=new Map();let allBodiesP=null;
+function ensureBody(f){if(!lazyFiles.has(f))return Promise.resolve(f);let p=bodyLoads.get(f);
+  if(!p){p=loadBody(f.id).then(c=>{if(c){for(const k in c)if(!META_KEYS.includes(k))f[k]=c[k]}else if(f.kind==='present')f.slides=[newSlide()];else f.items=[];lazyFiles.delete(f);bodyLoads.delete(f);normalizeFile(f);return f},e=>{bodyLoads.delete(f);throw e});bodyLoads.set(f,p)}
+  return p}
+function allBodies(){if(!lazyFiles.size)return Promise.resolve();if(!allBodiesP)allBodiesP=(async()=>{for(const f of [...lazyFiles]){try{await ensureBody(f)}catch(e){console.warn('board',f.name,e)}await new Promise(r=>setTimeout(r,0))}allBodiesP=null;if(lazyFiles.size)throw new Error('Some boards could not be read from storage')})();return allBodiesP}
 async function loadState(){const meta=await DB.get('meta');
-  if(meta&&meta.files){const files=[];const cs=await DB.getMany(meta.files.map(m=>'file:'+m.id));meta.files.forEach((m,i)=>{const c=cs[i];if(!c)return;if(m.view===undefined)delete m.view;files.push({...c,...m});savedIds.add(m.id)});
+  if(meta&&meta.files){const files=[];const first=meta.active&&meta.active!=='home'?meta.active:null;
+    for(const m of meta.files){if(m.view===undefined)delete m.view;const f={...m};files.push(f);savedIds.add(m.id);if(m.id!==first)lazyFiles.add(f)}
+    const a=files.find(f=>f.id===first);if(a){const c=await loadBody(a.id).catch(e=>{console.warn(e);return null});if(c){for(const k in c)if(!META_KEYS.includes(k))a[k]=c[k]}else lazyFiles.add(a)}
     return{v:3,pruned151:meta.pruned151,folders:meta.folders||[],open:meta.open||[],active:meta.active,grid:meta.grid,rulers:meta.rulers,last:meta.last||{},mode:meta.mode,files}}
   const st=await DB.get('state');
   if(st&&st.files&&st.files.length){st._legacy=true;return st}
   if(st&&st.boards&&st.boards.length)return{v:2,files:st.boards.map(b=>({...b,kind:'jam'})),last:{jam:st.current},mode:'jam',_legacy:true};
   return null}
-function snapshot(){const h=H();h.h.push(JSON.stringify(ctx.items));if(h.h.length>200)h.h.shift();h.f=[];updUndo()}
-function dropSnapshotIfSame(){const h=H();if(h.h.length&&h.h[h.h.length-1]===JSON.stringify(ctx.items))h.h.pop();updUndo()}
-function undo(){const h=H();if(!h.h.length)return;h.f.push(JSON.stringify(ctx.items));ctx.items=JSON.parse(h.h.pop());sel.clear();render();save();updUndo()}
-function redo(){const h=H();if(!h.f.length)return;h.h.push(JSON.stringify(ctx.items));ctx.items=JSON.parse(h.f.pop());sel.clear();render();save();updUndo()}
+/* Undo history. A snapshot is a list of item copies. Copies share their strings with the board (strings never change in
+   place) and an unchanged item reuses its copy from the previous snapshot, so a step on a huge board stores and costs
+   only what changed. (It used to JSON.stringify every item, 120 MB on the biggest boards, on each edit and click.) */
+let snapIdx=new Map();
+function cpItem(v){if(v===null||typeof v!=='object')return typeof v==='number'&&!isFinite(v)?null:v;
+  if(Array.isArray(v)){const a=new Array(v.length);for(let i=0;i<v.length;i++){const x=v[i];a[i]=x===undefined||typeof x==='function'?null:cpItem(x)}return a}
+  const o={};for(const k in v){const x=v[k];if(x!==undefined&&typeof x!=='function')o[k]=cpItem(x)}return o}
+function sameItem(a,b){if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object')return typeof a==='number'&&typeof b==='number'?false:(a==null&&b==null);
+  if(Array.isArray(a)!==Array.isArray(b))return false;
+  if(Array.isArray(a)){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(!sameItem(a[i],b[i]))return false;return true}
+  let n=0;for(const k in a){const x=a[k];if(x===undefined||typeof x==='function')continue;n++;if(!sameItem(x,b[k]))return false}
+  for(const k in b){const x=b[k];if(x!==undefined&&typeof x!=='function')n--}return n===0}
+function snapOf(){const L=ctx.items,out=new Array(L.length),idx=new Map();
+  for(let i=0;i<L.length;i++){const it=L[i],p=it&&snapIdx.get(it.id);const c=p&&sameItem(it,p)?p:cpItem(it);out[i]=c;if(c&&c.id!=null)idx.set(c.id,c)}
+  snapIdx=idx;return{items:out}}
+function fromSnap(sn){if(typeof sn==='string')return JSON.parse(sn);const idx=new Map();for(const c of sn.items)if(c&&c.id!=null)idx.set(c.id,c);snapIdx=idx;return sn.items.map(cpItem)}
+function snapIs(sn){if(typeof sn==='string')return sn===JSON.stringify(ctx.items);const L=ctx.items,A=sn.items;if(L.length!==A.length)return false;for(let i=0;i<L.length;i++)if(!sameItem(L[i],A[i]))return false;return true}
+function snapshot(){const h=H();h.h.push(snapOf());if(h.h.length>200)h.h.shift();h.f=[];updUndo()}
+function dropSnapshotIfSame(){const h=H();if(h.h.length&&snapIs(h.h[h.h.length-1]))h.h.pop();updUndo()}
+function undo(){const h=H();if(!h.h.length)return;h.f.push(snapOf());ctx.items=fromSnap(h.h.pop());sel.clear();render();save();updUndo()}
+function redo(){const h=H();if(!h.f.length)return;h.h.push(snapOf());ctx.items=fromSnap(h.f.pop());sel.clear();render();save();updUndo()}
 function updUndo(){if(!ctx)return;const h=H();$('#undoBtn').disabled=!h.h.length;$('#redoBtn').disabled=!h.f.length}
 // id lookup: an index per item list, rebuilt only when it turns out stale (lists are mutated in place)
 const idIndex=new WeakMap();
@@ -908,8 +955,8 @@ function finishPen(closed){const d=pdraw;pdraw=null;if(!d||d.nodes.length<2){ren
   writeVec(it);ctx.items.push(it);relayoutMembership([it]);sel=new Set([it.id]);setTool('select');save();render()}
 // pointer down while editing points: a point, a handle, a line (adds a point), the shape itself, or elsewhere (stops editing)
 function veditDown(e,w){const it=veditItem();if(!it)return false;const t=e.target.dataset||{};
-  if(t.vn){const k=t.vn;if(e.shiftKey){if(vedit.sel.has(k))vedit.sel.delete(k);else vedit.sel.add(k)}else if(!vedit.sel.has(k))vedit.sel=new Set([k]);act={kind:'vnode',it,w0:w,orig:clone(it.subs),snap:JSON.stringify(ctx.items),moved:false};render();return true}
-  if(t.vh){const [si,ni,wh]=t.vh.split(',');act={kind:'vhandle',it,k:si+':'+ni,wh,snap:JSON.stringify(ctx.items),moved:false};return true}
+  if(t.vn){const k=t.vn;if(e.shiftKey){if(vedit.sel.has(k))vedit.sel.delete(k);else vedit.sel.add(k)}else if(!vedit.sel.has(k))vedit.sel=new Set([k]);act={kind:'vnode',it,w0:w,orig:clone(it.subs),snap:snapOf(),moved:false};render();return true}
+  if(t.vh){const [si,ni,wh]=t.vh.split(',');act={kind:'vhandle',it,k:si+':'+ni,wh,snap:snapOf(),moved:false};return true}
   const g=segAt(it,e.clientX,e.clientY);if(g){snapshot();const k=splitSeg(it,g);writeVec(it);vedit.sel=new Set([k]);act={kind:'vnode',it,w0:w,orig:clone(it.subs),snap:null,moved:false};save();render();return true}
   const hit=hitItem(e);if(hit&&hit.id===it.id){if(!e.shiftKey)vedit.sel=new Set();render();return true}
   vedit=null;return false}
@@ -1536,7 +1583,7 @@ stage.addEventListener('pointerdown',e=>{
   stage.setPointerCapture(e.pointerId);stopZoom();
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){
-    if(act&&act.snap&&act.moved){ctx.items=JSON.parse(act.snap);H().h.pop();updUndo()}
+    if(act&&act.snap&&act.moved){ctx.items=fromSnap(act.snap);H().h.pop();updUndo()}
     act=null;marq=null;draft=null;guides=[];
     const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,view:{...view}};render();return}
   if(ptrs.size>2)return;
@@ -1549,7 +1596,7 @@ stage.addEventListener('pointerdown',e=>{
   if(tool==='path'){penDown(e,w);return}
   if(vedit&&tool==='select'&&veditDown(e,w))return;
   const hd=e.target.dataset&&e.target.dataset.handle;
-  if(hd){const it=byId([...sel][0]);act={kind:'resize',h:hd,it,start:{...bbox(it)},tree:mode==='design'&&it.type==='frame'&&!it.instanceOf?kidTree(it):null,fs0:defFs(it),tcol:it.colW&&it.colW.slice(),trow:it.rowH&&it.rowH.slice(),snap:JSON.stringify(ctx.items),moved:false};return}
+  if(hd){const it=byId([...sel][0]);act={kind:'resize',h:hd,it,start:{...bbox(it)},tree:mode==='design'&&it.type==='frame'&&!it.instanceOf?kidTree(it):null,fs0:defFs(it),tcol:it.colW&&it.colW.slice(),trow:it.rowH&&it.rowH.slice(),snap:snapOf(),moved:false};return}
   const endH=e.target.dataset&&e.target.dataset.end;
   if(endH){const c=byId(e.target.dataset.cid);snapshot();act={kind:'connEnd',c,end:endH};return}
   if(tool==='select'){
@@ -1564,7 +1611,7 @@ stage.addEventListener('pointerdown',e=>{
       if(e.altKey){snapshot();dupInPlace()}
       const moving=withFrameKids([...sel].map(byId).filter(i=>i&&!i.locked)).filter(i=>!i.locked);
       const ex=new Set(moving.map(i=>i.id));
-      act={kind:'move',w0:w,orig:moving.map(i=>[i.id,clone(i)]),bb:union(moving.filter(i=>i.type!=='connector'))||{x:0,y:0,w:0,h:0},targets:mode!=='jam'?snapTargets(ex):null,snap:JSON.stringify(ctx.items),moved:false};render();return}
+      act={kind:'move',w0:w,orig:moving.map(i=>[i.id,clone(i)]),bb:union(moving.filter(i=>i.type!=='connector'))||{x:0,y:0,w:0,h:0},targets:mode!=='jam'?snapTargets(ex):null,snap:snapOf(),moved:false};render();return}
     lastTap={t:0,id:null};
     if(isTouch){const tapSel=new Set(sel);act={kind:'pan',sx:e.clientX,sy:e.clientY,v:{...view},tap:true,clearSel:!e.shiftKey};return}
     if(!e.shiftKey)sel.clear();marq={x0:w.x,y0:w.y,x1:w.x,y1:w.y};act={kind:'marq',base:new Set(sel)};render();return}
@@ -1977,7 +2024,8 @@ function deleteFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filte
 function moveFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filter(Boolean);if(!fs.length)return;pickFolder(fs.length===1?fs[0].folder||null:null,to=>{fs.forEach(f=>f.folder=to);homeSel.clear();persist();renderHome();toast(fs.length===1?'Moved':`Moved ${fs.length} boards`)},fs.length===1?fs[0].id:null)}
 function selCtx(anchor){const n=homeSel.size;ctxMenu(anchor,[{label:`Move ${n} boards to folder…`,fn:()=>moveFiles([...homeSel])},{label:`Download ${n} boards`,fn:()=>{const fs=selFiles();exportBundle('driftboard-'+fs.length+'-boards',{driftboard:3,files:fs},fs)}},{label:'Clear selection',fn:()=>{homeSel.clear();renderHome()}},{label:`Delete ${n} boards`,danger:true,fn:()=>deleteFiles([...homeSel])}])}
 function setBodyMode(){document.body.className=(S.active==='home'?'home ':'has-file ')+'mode-'+mode+(window.driftNative?' native':'');applySides()}
-function openFile(id){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
+function openFile(id){{const f0=S.files.find(x=>x.id===id);if(f0&&lazyFiles.has(f0)){ensureBody(f0).then(()=>openFile(id),e=>toast('Could not open “'+f0.name+'”: '+e.message));return}}
+  endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
   if(!S.open.includes(id))S.open.push(id);S.active=id;
   mode=file.kind;setBodyMode();buildTools();
   if(mode==='present'){file.cur=Math.min(file.cur||0,file.slides.length-1)}
@@ -2059,7 +2107,7 @@ function boardSVG(f,plan,css){const m=mode;mode=f.kind;noAssets=true;zFile=f;lod
     if(thumbCss==null)thumbCss=exportCss();
     return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${css||''}${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
   finally{mode=m;noAssets=false;zFile=null;lodZ=0}}
-async function makeBoardThumb(f){const key=thumbKey(f);await loadHave();
+async function makeBoardThumb(f){await ensureBody(f);const key=thumbKey(f);await loadHave();
   const plan=thumbPlan(f);if(!plan)return'';const{ras,vec}=thumbImages(f,plan.sc);const names=ras.map(x=>x.n);const ready=names.every(n=>prevHave.mini.has(n));
   const rec=await DB.get('bthumb:'+f.id).catch(()=>null);
   if(rec&&rec.k===key&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);return URL.createObjectURL(rec.b)}
@@ -2179,7 +2227,7 @@ function fileCtx(id,anchor){const f=S.files.find(x=>x.id===id);ctxMenu(anchor,[
   {label:'Open',fn:()=>openFile(id)},
   {label:'Rename',fn:async()=>{const n=await ask('Name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome();renderTabs()}}},
   {label:'Move to folder…',fn:()=>moveFiles([id])},
-  {label:'Duplicate',fn:()=>{const c=clone(f);c.id=uid();c.name=f.name+' copy';c.updated=Date.now();S.files.push(c);persist();renderHome()}},
+  {label:'Duplicate',fn:async()=>{await ensureBody(f);const c=clone(f);c.id=uid();c.name=f.name+' copy';c.updated=Date.now();S.files.push(c);persist();renderHome()}},
   {label:'Download as file',fn:()=>exportBundle(fname(f.name)+'.driftboard',{driftboard:3,files:[f]},[f])},
   {label:homeSel.has(id)?'Unselect':'Select',fn:()=>{homeSel.has(id)?homeSel.delete(id):homeSel.add(id);renderHome()}},
   {label:'Delete',danger:true,fn:()=>deleteFileById(id)}])}
@@ -2216,7 +2264,7 @@ function download(name,blob){const a=document.createElement('a');a.href=URL.crea
 const fname=s=>s.replace(/[^\w\- ]+/g,'').trim()||'driftboard';
 $('#exportJson').onclick=()=>{exportBundle(fname(file.name)+'.driftboard',{driftboard:3,files:[file]},[file]);$('#menu').classList.remove('show')};
 // JSON alone when there are no stored images; otherwise a .zip holding the JSON plus an assets/ folder of original image files.
-async function exportBundle(base,data,files){const ns=new Set();files.forEach(f=>imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))}));
+async function exportBundle(base,data,files){await Promise.all(files.map(ensureBody));const ns=new Set();files.forEach(f=>imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))}));
   const json=new Blob([JSON.stringify(data)],{type:'application/json'});if(!ns.size){download(base+'.json',json);return}
   toast('Packing '+ns.size+' image'+(ns.size===1?'':'s')+'…');const entries=[{name:base+'.json',blob:json}];let lost=0;
   for(const nm of ns){const b=await DB.get('asset:'+nm);if(b)entries.push({name:'assets/'+nm,blob:b});else lost++}
@@ -2249,7 +2297,7 @@ const ipTime=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60
 function ipProgress(st){const pct=st.total?Math.round(st.i/st.total*100):0;const el=Date.now()-IP.start;const eta=st.i>0&&st.i<st.total?` · about ${ipTime(el/st.i*(st.total-st.i))} left`:'';
   ipShow(`<b>Importing boards</b><div class="ipBar"><i style="width:${pct}%"></i></div><div>${st.i} of ${st.total} boards (${pct}%)${eta}</div><div class="ipCur">${esc(st.cur||'')}${st.imgs?` · image ${st.img} of ${st.imgs}`:''}</div><div class="ipSub">${st.n} added${st.replaced?`, ${st.replaced} updated`:''}${st.bad?`, ${st.bad} failed`:''}${st.missing?`, ${st.missing} images not found`:''} · ${st.stored} images stored</div><div class="ipSub">You can keep working while this runs. Don't close Driftboard.</div>`)}
 // list: picked files. .json files are boards; .zip files are backups (board json + assets/); anything else is an image that boards may point at by relative path.
-async function importFiles(list,fromDir){IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,replaced:0,kept:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;const madeFolders=new Set();
+async function importFiles(list,fromDir){await allBodies().catch(e=>toast(e.message));IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,replaced:0,kept:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;const madeFolders=new Set();
   ipProgress(st);
   const rel=f=>normPath(f.webkitRelativePath||f.name);const byPath=new Map(),byName=new Map();
   for(const f of list){byPath.set(rel(f),f);byName.set(f.name.toLowerCase(),f)}
@@ -2389,13 +2437,13 @@ if(window.driftNative){if(driftNative.onUpdateReady)driftNative.onUpdateReady(v=
 (async()=>{
   try{await DB.open();const st=await loadState();if(st){S=st;if(st._legacy){delete S._legacy;await persist();await DB.batch([],['state'])}}
   }catch(e){toast('Storage unavailable: your work will not be saved')}
-  S.last=S.last||{};S.folders=S.folders||[];S.open=(S.open||[]).filter(id=>S.files.find(f=>f.id===id));S.files.forEach(normalizeFile);
+  S.last=S.last||{};S.folders=S.folders||[];S.open=(S.open||[]).filter(id=>S.files.find(f=>f.id===id));S.files.forEach(f=>{if(!lazyFiles.has(f))normalizeFile(f)});
   if(!S.files.length){S.files.push(starterFile('jam'),starterFile('design'),starterFile('present'))}
   if(S.active&&S.active!=='home'&&S.files.find(f=>f.id===S.active))openFile(S.active);else goHome();
   if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
   if(!S.pruned151){const roots=S.folders.filter(f=>!f.parent&&f.name==='Figma boards');const ids=new Set();const add=id=>{ids.add(id);S.folders.filter(x=>x.parent===id).forEach(x=>add(x.id))};roots.forEach(r=>add(r.id));
     if(ids.size&&pruneEmptyFolders(ids))renderHome&&S.active==='home'&&renderHome();S.pruned151=true;persist()}
-  // move any embedded data: images into the asset store, then drop images nothing uses
-  try{let moved=false;for(const f of S.files){const r=await internalize(f,null);if(r.changed){dirtyIds.add(f.id);moved=true}}if(moved){await persist();thumbCache.clear()}await gcAssets()}catch(e){console.warn('asset upkeep',e)}
+  // move any embedded data: images into the asset store, then drop images nothing uses (only once every board is read)
+  try{await allBodies();let moved=false;for(const f of S.files){const r=await internalize(f,null);if(r.changed){dirtyIds.add(f.id);moved=true}}if(moved){await persist();thumbCache.clear()}await gcAssets()}catch(e){console.warn('asset upkeep',e)}
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
