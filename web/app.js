@@ -1940,7 +1940,8 @@ function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;if(S.active===id&
 function renderTabs(){$('#homeBtn').classList.toggle('on',S.active==='home');
   $('#tabstrip').innerHTML=S.open.map(id=>{const f=S.files.find(x=>x.id===id);if(!f)return'';return`<div class="tab ${S.active===id?'on':''}" data-tab="${id}" title="${esc(f.name)}"><span class="dot k-${f.kind}"></span><span class="nm">${esc(f.name)}</span><button class="x" data-close="${id}" title="Close tab">×</button></div>`}).join('');
   const on=$('#tabstrip .tab.on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'})}
-$('#homeBtn').onclick=goHome;
+// The Home button always lands on the top level of Home, from a board, a folder, Recent or a kind filter
+$('#homeBtn').onclick=()=>{homeView.folder=null;homeView.filter='all';homeSel.clear();homeAnchor=null;ctxClose();$('#menu').classList.remove('show');goHome();const hm=$('#homeMain');if(hm)hm.scrollTop=0};
 $('#tabstrip').addEventListener('click',e=>{const x=e.target.closest('[data-close]');if(x){e.stopPropagation();closeTab(x.dataset.close);return}const t=e.target.closest('[data-tab]');if(t&&t.dataset.tab!==S.active)openFile(t.dataset.tab)});
 $('#tabstrip').addEventListener('auxclick',e=>{const t=e.target.closest('[data-tab]');if(t&&e.button===1)closeTab(t.dataset.tab)});
 $('#tabstrip').addEventListener('dblclick',e=>{const t=e.target.closest('[data-tab]');if(t&&t.dataset.tab===S.active&&!e.target.closest('[data-close]'))renameFile()});
