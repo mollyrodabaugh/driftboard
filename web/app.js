@@ -236,7 +236,7 @@ function gotoPage(i){if(!file||!file.pages)return;i=Math.max(0,Math.min(file.pag
   const P=file.pages;P[cur].items=file.items;P[cur].view={...view};file.items=P[i].items||[];delete P[i].items;file.page=i;ctx=file;file.items.forEach(normalizeItem);
   sel.clear();isel=null;instCache.clear();lastLeftKey=lastRightKey='';if(P[i].view)view={...P[i].view};else requestAnimationFrame(fit);updUndo();save();render()}
 function addPage(){if(!file)return;if(!file.pages)file.pages=[{id:'pg0',name:'Page 1'}];file.page=file.page||0;file.pages.push({id:uid(),name:'Page '+(file.pages.length+1),items:[]});gotoPage(file.pages.length-1)}
-function renamePage(i){const p=file.pages&&file.pages[i];if(!p)return;const n=prompt('Page name',p.name||'');if(n==null||!n.trim())return;p.name=n.trim();lastLeftKey='';save();render()}
+async function renamePage(i){const p=file.pages&&file.pages[i];if(!p)return;const n=await ask('Page name',p.name||'');if(n==null||!n.trim())return;p.name=n.trim();lastLeftKey='';save();render()}
 function deletePage(i){if(!file.pages||file.pages.length<2)return;const p=file.pages[i];if(!confirm(`Delete the page “${p.name}” and everything on it?`))return;
   if(i===(file.page||0)){gotoPage(i===0?1:i-1)}const cur=file.pages[file.page];file.pages.splice(i,1);file.page=file.pages.indexOf(cur);if(file.pages.length===1){file.items=file.items;delete file.pages;delete file.page}lastLeftKey='';save();render()}
 // a component may live on another page of the file: find it and the list it lives in
@@ -933,11 +933,11 @@ const swatchHTML=v=>{const s=typeof v==='object'&&v?`linear-gradient(90deg,${(v.
 // menu of colour styles for one property of the selection
 function colorStyleMenu(anchor,key){const its=selList().filter(i=>key==='ink'?TEXTY(i):(key in i)||key==='fill'||key==='stroke');if(!its.length)return;const st=stylesOf();const cur=its[0][COLOR_REF[key]];
   ctxMenu(anchor,[...st.colors.map(c=>({label:`${swatchHTML(c.value)} ${esc(c.name)}`,on:cur===c.id,fn:()=>edit(()=>setColorStyle(its,key,c.id))})),st.colors.length&&{sep:true},
-    {label:'Create colour style from this…',fn:()=>{const v=its[0][key];if(v==null||v==='none'){toast('Pick a colour first');return}const n=prompt('Colour style name',(st.colors.length?'':'Primary'));if(n==null)return;edit(()=>{const c=newColorStyle(v,n.trim()||undefined);setColorStyle(its,key,c.id)});toast('Colour style created')}},
+    {label:'Create colour style from this…',fn:async()=>{const v=its[0][key];if(v==null||v==='none'){toast('Pick a colour first');return}const n=await ask('Colour style name',(st.colors.length?'':'Primary'));if(n==null)return;edit(()=>{const c=newColorStyle(v,n.trim()||undefined);setColorStyle(its,key,c.id)});toast('Colour style created')}},
     cur&&{label:'Unlink style',fn:()=>edit(()=>its.forEach(i=>delete i[COLOR_REF[key]]))}])}
 function textStyleMenu(anchor){const its=selList().filter(TEXTY);if(!its.length)return;const st=stylesOf();const cur=its[0].textStyle;
   ctxMenu(anchor,[...st.texts.map(t=>({label:`<span style="font-family:${esc(fontStack(t.font||''))};font-weight:${+t.weight||400}">${esc(t.name)}</span> <span style="color:#8a867d">${+t.fs||''}</span>`,on:cur===t.id,fn:()=>edit(()=>setTextStyle(its,t.id))})),st.texts.length&&{sep:true},
-    {label:'Create text style from this…',fn:()=>{const n=prompt('Text style name',st.texts.length?'':'Heading');if(n==null)return;edit(()=>{const t=newTextStyle(its[0],n.trim()||undefined);setTextStyle(its,t.id)});toast('Text style created')}},
+    {label:'Create text style from this…',fn:async()=>{const n=await ask('Text style name',st.texts.length?'':'Heading');if(n==null)return;edit(()=>{const t=newTextStyle(its[0],n.trim()||undefined);setTextStyle(its,t.id)});toast('Text style created')}},
     cur&&{label:'Unlink style',fn:()=>edit(()=>its.forEach(i=>delete i.textStyle))}])}
 // the Styles panel shown when nothing is selected
 function stylesPanelHTML(){const st=stylesOf();let h=`<div class="sec"><h5>Colour styles <span><button data-act="cs-new" title="New colour style">＋</button></span></h5>`;
@@ -1155,8 +1155,8 @@ function doAct(a,its){
   else if(a==='ungroup')ungroupSel();
   else if(a==='lock')toggleLock();
   else if(a==='openlink')openLink(its[0]);
-  else if(a==='editlink'){const l=its[0];const u=prompt('Link address',l.url);if(u&&u.trim()){const v=safeUrl(u.trim());if(v!=='about:blank')l.url=v}const t=prompt('Title shown on the card (leave empty for the site name)',l.title||'');if(t!=null)l.title=t.trim()}
-  else if(a==='rename'){const f=its[0];const n=prompt('Section name',f.name||'Section');if(n!=null){f.name=n.trim()||'Section'}}
+  else if(a==='editlink'){const l=its[0];(async()=>{const u=await ask('Link address',l.url);if(u&&u.trim()){const v=safeUrl(u.trim());if(v!=='about:blank')l.url=v}const t=await ask('Title shown on the card (leave empty for the site name)',l.title||'');if(t!=null)l.title=t.trim();save();render()})()}
+  else if(a==='rename'){const f=its[0];ask('Section name',f.name||'Section').then(n=>{if(n!=null){f.name=n.trim()||'Section';save();render()}})}
   else if(a==='jsection'){const r=union(its.filter(i=>i.type!=='connector'));if(!r)return;const pad=48;const f={id:uid(),type:'frame',name:'Section',x:r.x-pad,y:r.y-pad,w:r.w+pad*2,h:r.h+pad*2,fill:lastFill.section||SECTION_FILLS[6]};ctx.items.splice(0,0,f);sel=new Set([f.id])}
   else if(a==='wrap'||a==='wrap-layout'||(a==='component'&&!(its.length===1&&its[0].type==='frame'))){const all=withFrameKids(its.filter(i=>i.type!=='connector'));const r=union(all);if(!r)return;const pad=a==='wrap-layout'?16:0;
     const f={id:uid(),type:'frame',name:a==='component'?'Component':'Frame',x:Math.round(r.x-pad),y:Math.round(r.y-pad),w:Math.round(r.w+pad*2),h:Math.round(r.h+pad*2),fill:a==='wrap'||a==='component'?'#ffffff':'#ffffff'};
@@ -1254,7 +1254,7 @@ $('#left').addEventListener('click',e=>{{const pa=e.target.closest('[data-pagead
   const s=e.target.closest('[data-slide]');if(s){gotoSlide(+s.dataset.slide);return}
   const a=e.target.closest('[data-sact]');if(a)slideAct(a.dataset.sact);
 });
-$('#left').addEventListener('dblclick',e=>{{const pe=e.target.closest('[data-page]');if(pe){if(!file.pages){file.pages=[{id:'pg0',name:'Page 1'}];file.page=0}renamePage(+pe.dataset.page);return}}const l=e.target.closest('[data-layer]');if(l){const it=byId(l.dataset.layer);const n=prompt('Layer name',layerName(it));if(n!=null){snapshot();it.name=n.trim()||undefined;save();render()}}});
+$('#left').addEventListener('dblclick',e=>{{const pe=e.target.closest('[data-page]');if(pe){if(!file.pages){file.pages=[{id:'pg0',name:'Page 1'}];file.page=0}renamePage(+pe.dataset.page);return}}const l=e.target.closest('[data-layer]');if(l){const it=byId(l.dataset.layer);ask('Layer name',layerName(it)).then(n=>{if(n!=null){snapshot();it.name=n.trim()||undefined;save();render()}})}});
 function gotoSlide(i){endEdit();file.cur=Math.max(0,Math.min(file.slides.length-1,i));ctx=file.slides[file.cur];sel.clear();updUndo();save();render()}
 function slideAct(a){const i=file.cur,L=file.slides;
   if(a==='add'){L.splice(i+1,0,{...newSlide(),bg:L[i]?.bg||'#fff'});gotoSlide(i+1)}
@@ -1425,7 +1425,7 @@ let editing=null;
 let editCell=null;
 function startEdit(it,at){if(it&&it.locked){toast('Unlock it to edit');return}
   if(it&&it.type==='link'){openLink(it);return}
-  if(!it||['pen','image','frame','emoji'].includes(it.type)){if(it&&it.type==='frame'){const n=prompt(mode==='jam'?'Section name':'Frame name',it.name||(mode==='jam'?'Section':'Frame'));if(n!=null){snapshot();it.name=n;save();render()}}return}
+  if(!it||['pen','image','frame','emoji'].includes(it.type)){if(it&&it.type==='frame'){ask(mode==='jam'?'Section name':'Frame name',it.name||(mode==='jam'?'Section':'Frame')).then(n=>{if(n!=null){snapshot();it.name=n;save();render()}})}return}
   editing=it;snapshot();
   sel=new Set([it.id]);
   if(it.type==='table'){editCell=(at&&cellAt(it,at))||{r:0,c:0};editor.value=it.cells[editCell.r][editCell.c].text||''}else{editCell=null;editor.value=it.text||''}
@@ -1521,7 +1521,7 @@ stage.addEventListener('pointerdown',e=>{
   if(tool==='washi'){draft={type:'pen',washi:true,pts:[w.x,w.y,w.x,w.y],stroke:lastWashi,sw:30};act={kind:'washi'};render();return}
   if(tool==='table'){snapshot();const t={id:uid(),type:'table',x:w.x,y:w.y,rows:3,cols:3,colW:[160,160,160],rowH:[44,44,44],cells:[[{text:'Column 1'},{text:'Column 2'},{text:'Column 3'}]],fill:'#fff'};tableDims(t);t.cells[0].forEach(c=>c.fill='#EFEDE8');t.x-=t.w/2;t.y-=t.h/2;ctx.items.push(t);sel=new Set([t.id]);setTool('select');save();render();return}
   if(tool==='eraser'){snapshot();act={kind:'erase',hit:false};eraseAt(e.clientX,e.clientY);return}
-  if(tool==='link'){draft=null;const u=prompt('Paste a link (web address)','https://');if(u&&u.trim()&&u.trim()!=='https://'){addLink(u.trim(),w)}setTool('select');return}
+  if(tool==='link'){draft=null;setTool('select');ask('Paste a link (web address)','https://').then(u=>{if(u&&u.trim()&&u.trim()!=='https://')addLink(u.trim(),w)});return}
   if(tool==='connector'){const it=itemAtWorld(w);const useIt=it&&it.type!=='frame'?it:null;draft={type:'connector',from:useIt?{id:useIt.id}:{x:w.x,y:w.y},p:useIt?center({id:useIt.id}):w,q:w,hover:null};act={kind:'conn'};render();return}
   draft={type:tool,x:w.x,y:w.y,w:0,h:0,x0:w.x,y0:w.y};act={kind:'create'};render();
 });
@@ -1810,7 +1810,7 @@ function pasteProps(){if(!propClip)return toast('Copy properties first');const i
 function useAsMask(){const its=selList().filter(i=>i.type!=='connector');if(its.length<2)return;const L=ctx.items;const m=its.reduce((a,b)=>L.indexOf(b)<L.indexOf(a)?b:a);
   edit(()=>{m.mask=true;for(const i of withFrameKids(its))if(i.id!==m.id)i.maskBy=m.id})}
 function removeMask(mid){edit(()=>{const m=byId(mid);if(m)delete m.mask;ctx.items.forEach(i=>{if(i.maskBy===mid)delete i.maskBy})})}
-function renameSel(it){const n=prompt(it.type==='frame'&&mode==='jam'?'Section name':'Name',layerName(it));if(n==null)return;edit(()=>{if(it.type==='frame'&&mode==='jam')it.name=n.trim()||'Section';else if(n.trim())it.name=n.trim();else delete it.name})}
+async function renameSel(it){const n=await ask(it.type==='frame'&&mode==='jam'?'Section name':'Name',layerName(it));if(n==null)return;edit(()=>{if(it.type==='frame'&&mode==='jam')it.name=n.trim()||'Section';else if(n.trim())it.name=n.trim();else delete it.name})}
 const zoomToSel=()=>{const r=union(selList());if(r)fitRect(r,8,true)};
 const doEdit=a=>()=>edit(()=>doAct(a,selList()));
 
@@ -1951,10 +1951,10 @@ const subfolders=id=>S.folders.filter(f=>(f.parent||null)===(id||null)).sort((a,
 function folderPath(id){const p=[];let f=folderById(id);while(f){p.unshift(f);f=folderById(f.parent)}return p}
 function isInside(id,ancestor){let f=folderById(id);while(f){if(f.id===ancestor)return true;f=folderById(f.parent)}return false}
 function countIn(id){return S.files.filter(f=>(f.folder||null)===id).length+S.folders.filter(f=>f.parent===id).length}
-function newFolder(parent){const n=prompt('Folder name','New folder');if(!n||!n.trim())return;S.folders.push({id:uid(),name:n.trim(),parent:parent||null});persist();renderHome()}
+async function newFolder(parent){const n=await ask('Folder name','New folder');if(!n||!n.trim())return;S.folders.push({id:uid(),name:n.trim(),parent:parent||null});persist();renderHome()}
 function deleteFolder(id){const f=folderById(id);if(!f)return;if(!confirm(`Delete the folder “${f.name}”? Anything inside it moves up to ${f.parent?'“'+folderById(f.parent).name+'”':'Home'}.`))return;
   S.files.forEach(x=>{if(x.folder===id)x.folder=f.parent||null});S.folders.forEach(x=>{if(x.parent===id)x.parent=f.parent||null});S.folders=S.folders.filter(x=>x!==f);if(homeView.folder===id)homeView.folder=f.parent||null;persist();renderHome()}
-function renameFolder(id){const f=folderById(id);const n=prompt('Folder name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome()}}
+async function renameFolder(id){const f=folderById(id);const n=await ask('Folder name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome()}}
 
 // thumbnails (cached by last edit time)
 const thumbCache=new Map();
@@ -2089,6 +2089,16 @@ $('#home').addEventListener('drop',e=>{const d=e.target.closest('[data-dropfolde
 $('#home').addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))e.preventDefault()});
 $('#home').addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))});
 
+// In-app text prompt. window.prompt() does nothing in the desktop (Electron) app, so every name/link question goes through this.
+function ask(label,def=''){return new Promise(res=>{const ov=document.createElement('div');ov.className='askOv';
+  ov.innerHTML=`<form class="askBox"><label></label><input type="text" spellcheck="false"><div class="acts"><button type="button" data-no>Cancel</button><button type="submit" class="pri">OK</button></div></form>`;
+  ov.querySelector('label').textContent=label;const inp=ov.querySelector('input');inp.value=def==null?'':def;
+  const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();done(null)}else if(ov.contains(e.target))e.stopPropagation()};
+  const done=v=>{removeEventListener('keydown',key,true);ov.remove();res(v)};
+  ov.querySelector('form').onsubmit=e=>{e.preventDefault();done(inp.value)};ov.querySelector('[data-no]').onclick=()=>done(null);
+  ov.addEventListener('pointerdown',e=>{e.stopPropagation();if(e.target===ov)done(null)});
+  addEventListener('keydown',key,true);ov.addEventListener('keydown',e=>e.stopPropagation());
+  document.body.appendChild(ov);setTimeout(()=>{inp.focus();inp.select()},0)})}
 // small context menu + folder picker
 /* ---------- right-click menus (Home and canvas) ----------
    items: {label, fn, hint, danger, disabled, on (check mark), sub:[items]} or {sep:true}; falsy entries are skipped.
@@ -2113,7 +2123,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#ctxMenu.show')){ctxClose
 addEventListener('blur',ctxClose);addEventListener('resize',ctxClose);addEventListener('wheel',e=>{if(!e.target.closest||!e.target.closest('.cmenu'))ctxClose()},{passive:true,capture:true});
 function fileCtx(id,anchor){const f=S.files.find(x=>x.id===id);ctxMenu(anchor,[
   {label:'Open',fn:()=>openFile(id)},
-  {label:'Rename',fn:()=>{const n=prompt('Name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome();renderTabs()}}},
+  {label:'Rename',fn:async()=>{const n=await ask('Name',f.name);if(n&&n.trim()){f.name=n.trim();persist();renderHome();renderTabs()}}},
   {label:'Move to folder…',fn:()=>moveFiles([id])},
   {label:'Duplicate',fn:()=>{const c=clone(f);c.id=uid();c.name=f.name+' copy';c.updated=Date.now();S.files.push(c);persist();renderHome()}},
   {label:'Download as file',fn:()=>exportBundle(fname(f.name)+'.driftboard',{driftboard:3,files:[f]},[f])},
@@ -2131,8 +2141,8 @@ function pickFolder(current,done,fileId,folderId){let chosen=current;
     const walk=(pid,d)=>{for(const f of subfolders(pid)){if(folderId&&(f.id===folderId))continue;h+=`<button class="nav ${chosen===f.id?'on':''}" data-pick="${f.id}" style="--d:${d+1}">📁 ${esc(f.name)}</button>`;walk(f.id,d+1)}};walk(null,0);
     h+=`</div><div class="acts"><button data-mact="new">New folder</button><button data-mact="cancel">Cancel</button><button class="pri" data-mact="ok">Move here</button></div>`;$('#modalBox').innerHTML=h};
   draw();$('#modal').classList.add('show');
-  $('#modalBox').onclick=e=>{const p=e.target.closest('[data-pick]');if(p){chosen=p.dataset.pick||null;draw();return}const a=e.target.closest('[data-mact]');if(!a)return;
-    if(a.dataset.mact==='new'){const n=prompt('Folder name','New folder');if(n&&n.trim()){const nf={id:uid(),name:n.trim(),parent:chosen};S.folders.push(nf);chosen=nf.id;persist();draw()}return}
+  $('#modalBox').onclick=async e=>{const p=e.target.closest('[data-pick]');if(p){chosen=p.dataset.pick||null;draw();return}const a=e.target.closest('[data-mact]');if(!a)return;
+    if(a.dataset.mact==='new'){const n=await ask('Folder name','New folder');if(n&&n.trim()){const nf={id:uid(),name:n.trim(),parent:chosen};S.folders.push(nf);chosen=nf.id;persist();draw()}return}
     $('#modal').classList.remove('show');if(a.dataset.mact==='ok')done(chosen)}}
 $('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')$('#modal').classList.remove('show')});
 
@@ -2141,7 +2151,7 @@ function deleteFileById(id){deleteFiles([id])}
 // file menu (⋯ in the top bar)
 $('#menuBtn').onclick=e=>{e.stopPropagation();renderMenu();$('#menu').classList.toggle('show')};
 function renderMenu(){$('#menuTitle').textContent=file.name;$('#lblPng').textContent=mode==='present'?'Export this slide as PNG':mode==='design'?'Export frames as PNG':'Export as PNG';$('#lblSvg').textContent=mode==='present'?'Export this slide as SVG':mode==='design'?'Export frames as SVG':'Export as SVG';$('#lblPdf').textContent=mode==='present'?'Export deck as PDF':mode==='design'?'Export frames as PDF':'Export as PDF';$('#helpText').textContent=HELP[mode]}
-function renameFile(){if(!file)return;const n=prompt('Name',file.name);if(n&&n.trim()){file.name=n.trim();document.title=file.name+' · Driftboard';save();renderTabs()}}
+async function renameFile(){if(!file)return;const f=file;const n=await ask('Name',f.name);if(n&&n.trim()&&file===f){file.name=n.trim();document.title=file.name+' · Driftboard';save();renderTabs()}}
 $('#renameFile').onclick=()=>{$('#menu').classList.remove('show');renameFile()};
 $('#moveFile').onclick=()=>{$('#menu').classList.remove('show');const f=file;pickFolder(f.folder||null,to=>{f.folder=to;persist();toast('Moved to '+(to?folderById(to).name:'top level'))},f.id)};
 $('#dupFile').onclick=()=>{const f=clone(file);f.id=uid();f.name=file.name+' copy';S.files.push(f);openFile(f.id);$('#menu').classList.remove('show');toast('Duplicated')};
