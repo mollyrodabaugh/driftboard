@@ -246,3 +246,20 @@ body:not(.native) .only-native{display:none!important}
 .askBox .acts{display:flex;justify-content:flex-end;gap:8px}
 .askBox .acts button{background:#f1eee8;padding:0 16px;height:34px;border-radius:8px}
 .askBox .acts button.pri{background:var(--ink);color:#fff}
+/* videos on the board (1.15) */
+.vwrap{position:relative;width:100%;height:100%;pointer-events:none;--u:24px;color:#fff;font:calc(var(--u)*.42)/1 -apple-system,"Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none}
+.vwrap video{width:100%;height:100%;display:block;background:#000;object-fit:contain}
+.vwrap button{border:0;background:none;color:#fff;padding:0;margin:0;cursor:pointer;display:grid;place-items:center;pointer-events:none;flex:none}
+.vwrap button svg{width:64%;height:64%;display:block}
+.vwrap .vbig{position:absolute;left:50%;top:50%;width:calc(var(--u)*2.3);height:calc(var(--u)*2.3);transform:translate(-50%,-50%);border-radius:50%;background:rgba(0,0,0,.55);pointer-events:auto;transition:opacity .15s}
+.vwrap .vbig svg{width:52%;height:52%;margin-left:8%}
+.vwrap.playing .vbig{opacity:0;pointer-events:none}
+.vbar{position:absolute;left:0;right:0;bottom:0;height:calc(var(--u)*1.25);display:flex;align-items:center;gap:calc(var(--u)*.25);padding:0 calc(var(--u)*.3);background:linear-gradient(transparent,rgba(0,0,0,.65));opacity:0;transition:opacity .15s}
+.vbar button{width:var(--u);height:var(--u)}
+.vtrack{flex:1;min-width:0;height:var(--u);display:flex;align-items:center;cursor:pointer;pointer-events:none}
+.vrail{flex:1;height:calc(var(--u)*.16);background:rgba(255,255,255,.35);border-radius:99px;overflow:hidden}
+.vfill{height:100%;width:0;background:#fff}
+.vtime{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+.vwrap:not(.playing) .vbar,.vwrap.sel .vbar,#world [data-id]:hover .vbar{opacity:1}
+.vwrap:not(.playing) .vbar :is(button,.vtrack),.vwrap.sel .vbar :is(button,.vtrack),#world [data-id]:hover .vbar :is(button,.vtrack){pointer-events:auto}
+.vwrap video:fullscreen{object-fit:contain}
