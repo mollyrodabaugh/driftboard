@@ -109,7 +109,7 @@ When an imported board has the same `id` as one already in the library, it **rep
 Images are never downscaled. An image item's `src` (and a link's `image`) can be:
 - `"assets/<sha1>.<ext>"` (recommended for big boards): a path **relative to the folder holding the .json**. The file holds the original bytes. `<sha1>` is the lowercase hex SHA-1 of those bytes, and `<ext>` is png, jpg, gif, webp, svg, avif or bmp. Other relative paths (e.g. `img/photo one.png`, `../shared/x.png`) also work; the app hashes them and rewrites them to the `assets/<sha1>.<ext>` form.
 - a `data:` URL (any image type). It is moved into the image store on import.
-- an `https:` URL (loaded live; not stored).
+- an `https:` URL (loaded live; not stored). Dropping a picture or video out of a web page stores a copy when the site allows it (1.16); otherwise the item keeps the `https:` URL and loads live.
 
 The app stores each image once (de-duplicated by hash) as a Blob in IndexedDB. Far zoomed out it draws a ≤1024px preview; up close, in Present and in exports it uses the original. Images nothing uses are cleaned up at startup.
 

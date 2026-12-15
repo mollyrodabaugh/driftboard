@@ -263,3 +263,5 @@ body:not(.native) .only-native{display:none!important}
 .vwrap:not(.playing) .vbar,.vwrap.sel .vbar,#world [data-id]:hover .vbar{opacity:1}
 .vwrap:not(.playing) .vbar :is(button,.vtrack),.vwrap.sel .vbar :is(button,.vtrack),#world [data-id]:hover .vbar :is(button,.vtrack){pointer-events:auto}
 .vwrap video:fullscreen{object-fit:contain}
+/* dropping files or web images onto a board (1.16) */
+body.dropping #stage{outline:3px dashed #3b6df0;outline-offset:-6px}
