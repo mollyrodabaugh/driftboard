@@ -50,7 +50,7 @@ const KEYMAP={p:'path',w:'washi',e:'eraser',k:'link',x:'section',v:'select',h:'h
 const KIND_LABEL={jam:['Boards','New board','Untitled board'],design:['Design files','New design file','Untitled design'],present:['Decks','New deck','Untitled deck']};
 const HELP={
   jam:'Drag empty space to pan (or hold Space, or use two fingers). Pinch or Ctrl/⌘+scroll to zoom. Double-click empty space for a sticky. Double-click or double-tap anything to edit its text. Sections (X) group things: drag a section by its name tab and everything inside moves with it; pick its colour below. Group: Ctrl/⌘+G (Shift to ungroup). Lock: Ctrl/⌘+Shift+L. Ctrl/⌘+\' toggles the dot grid. Paste a web address to make a link card. Keys: V select, H hand, X section, B pen, Shift+B highlighter, W washi tape, E eraser, K link, S sticky, R rect, O ellipse, D diamond, T text, L connector, ⌘D duplicate, Delete removes.',
-  design:'Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
+  design:'Prototype: switch the right panel to Prototype (Shift+E), select a layer and drag its blue ⊕ onto a frame to link them, then press ▶ Play (Ctrl/⌘+Enter). Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
   present:'Each slide is 1920×1080. Add slides in the left panel. Press Present (or P) to play full screen; use arrow keys, click or swipe to move between slides, Esc to stop. Export the deck as a PDF from the menu.',
 };
 
@@ -324,7 +324,7 @@ async function renamePage(i){const p=file.pages&&file.pages[i];if(!p)return;cons
 function deletePage(i){if(!file.pages||file.pages.length<2)return;const p=file.pages[i];if(!confirm(`Delete the page “${p.name}” and everything on it?`))return;
   if(i===(file.page||0)){gotoPage(i===0?1:i-1)}const cur=file.pages[file.page];file.pages.splice(i,1);file.page=file.pages.indexOf(cur);if(file.pages.length===1){file.items=file.items;delete file.pages;delete file.page}lastLeftKey='';save();render()}
 // a component may live on another page of the file: find it and the list it lives in
-function compFind(id){if(!id)return null;const m=byId(id);if(m)return{m,list:ctx.items};if(!file||!file.pages||ctx!==file)return null;
+function compFind(id){if(!id)return null;const m=byId(id);if(m)return{m,list:ctx.items};if(!file||!file.pages||(ctx!==file&&!ctx._proto))return null;
   for(let i=0;i<file.pages.length;i++){if(i===(file.page||0))continue;const L=file.pages[i].items;if(!L)continue;const it=withItems(L,()=>byId(id));if(it)return{m:it,list:L,page:i}}return null}
 const mainOf=inst=>{const r=compFind(inst.instanceOf);return r?r.m:undefined};
 function allComponents(){const out=ctx.items.filter(i=>i.component&&i.type==='frame');if(file&&file.pages&&ctx===file)file.pages.forEach((p,i)=>{if(i!==(file.page||0)&&p.items)for(const it of p.items)if(it.component&&it.type==='frame')out.push(it)});return out}
@@ -690,7 +690,7 @@ const HEADM={arrow:'ah',triangle:'ah',circle:'ahc',diamond:'ahd',bar:'ahb'};
 function tableDims(it){it.colW=it.colW||[];it.rowH=it.rowH||[];const cols=it.cols||it.colW.length||1,rows=it.rows||it.rowH.length||1;while(it.colW.length<cols)it.colW.push(140);while(it.rowH.length<rows)it.rowH.push(44);it.colW.length=cols;it.rowH.length=rows;it.cols=cols;it.rows=rows;it.cells=it.cells||[];for(let r=0;r<rows;r++){it.cells[r]=it.cells[r]||[];for(let c=0;c<cols;c++)it.cells[r][c]=it.cells[r][c]||{text:''}}it.cells.length=rows;it.cells.forEach(row=>row.length=cols);it.w=it.colW.reduce((a,b)=>a+b,0);it.h=it.rowH.reduce((a,b)=>a+b,0)}
 function cellAt(it,w){let x=it.x,c=-1,r=-1;for(let i=0;i<it.colW.length;i++){if(w.x>=x&&w.x<x+it.colW[i]){c=i;break}x+=it.colW[i]}let y=it.y;for(let i=0;i<it.rowH.length;i++){if(w.y>=y&&w.y<y+it.rowH[i]){r=i;break}y+=it.rowH[i]}return r<0||c<0?null:{r,c}}
 function cellBox(it,r,c){let x=it.x,y=it.y;for(let i=0;i<c;i++)x+=it.colW[i];for(let i=0;i<r;i++)y+=it.rowH[i];return{x,y,w:it.colW[c],h:it.rowH[r]}}
-function normalizeItem(it){if(it.type==='text'&&!(it.h>0)){if(!(it.w>0))it.w=300;try{fitText(it)}catch(e){it.h=(it.fs||24)*1.3}}if(!['pen','connector'].includes(it.type)){if(!(+it.w>=0))it.w=100;if(!(+it.h>=0))it.h=100}if(it.runs&&it.text==null)it.text=it.runs.map(r=>r.text).join('');if(it.type==='table')tableDims(it);if(it.type==='emoji'){const s=it.size||it.w||64;it.size=s;it.w=it.h=s}if(it.type==='code'&&!it.w){it.w=480;it.h=200}}
+function normalizeItem(it){if(it.proto!=null&&!Array.isArray(it.proto))delete it.proto;if(it.type==='text'&&!(it.h>0)){if(!(it.w>0))it.w=300;try{fitText(it)}catch(e){it.h=(it.fs||24)*1.3}}if(!['pen','connector'].includes(it.type)){if(!(+it.w>=0))it.w=100;if(!(+it.h>=0))it.h=100}if(it.runs&&it.text==null)it.text=it.runs.map(r=>r.text).join('');if(it.type==='table')tableDims(it);if(it.type==='emoji'){const s=it.size||it.w||64;it.size=s;it.w=it.h=s}if(it.type==='code'&&!it.w){it.w=480;it.h=200}}
 function normalizeFile(f){if(Array.isArray(f.pages)){if(!f.pages.length)delete f.pages;else{f.page=Math.max(0,Math.min(f.pages.length-1,f.page|0));f.pages.forEach((p,i)=>{if(!p.id)p.id='pg'+i;if(i!==f.page&&Array.isArray(p.items))p.items.forEach(normalizeItem)});if(Array.isArray(f.pages[f.page].items)&&!(f.items||[]).length)f.items=f.pages[f.page].items;delete f.pages[f.page].items}}(f.items||[]).forEach(normalizeItem);(f.slides||[]).forEach(s=>s.items.forEach(normalizeItem))}
 function itemSVG0(it){
   const id=`data-id="${it.id}"`,hidden=editing&&editing.id===it.id,op=it.op!=null&&it.op<1?` opacity="${it.op}"`:'';
@@ -892,7 +892,7 @@ function drawOverlay(){
   if(draft){if(draft.type==='connector'){const a=toS(draft.p.x,draft.p.y),b=toS(draft.q.x,draft.q.y);h+=`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#3b6df0" stroke-width="2" stroke-dasharray="6 4"/>`;if(draft.hover){const hb=bbox(byId(draft.hover)),hp=toS(hb.x,hb.y);h+=`<rect x="${hp.x-6}" y="${hp.y-6}" width="${hb.w*view.z+12}" height="${hb.h*view.z+12}" rx="8" fill="none" stroke="#3b6df0" stroke-width="2" stroke-dasharray="4 3"/>`}}
     else if(draft.type==='pen'){h+=`<g transform="translate(${view.x},${view.y}) scale(${view.z})"><path d="${smoothPath(draft.pts)}" fill="none" stroke="${draft.stroke}" stroke-opacity="${draft.hl?.45:draft.washi?.85:1}" stroke-linecap="${draft.washi?'butt':'round'}" stroke-width="${draft.sw}" stroke-linecap="round" stroke-linejoin="round"/></g>`}
     else{const a=toS(draft.x,draft.y);h+=`<rect x="${a.x}" y="${a.y}" width="${draft.w*view.z}" height="${draft.h*view.z}" rx="${mode==='jam'?6:0}" fill="rgba(59,109,240,.06)" stroke="#3b6df0" stroke-width="1.5" stroke-dasharray="5 4"/>`}}
-  h+=vecOverlay();
+  h+=vecOverlay();h+=protoOverlay();
   h=guidesSVG()+h+measureSVG()+rulerSVG();
   overlay.innerHTML=h;
 }
@@ -1366,7 +1366,7 @@ function renderSides(){
     if(mode==='design'){const key=JSON.stringify([ctx.items.map(i=>[i.id,i.type,i.name,i.text,i.x,i.y,i.w,i.h,i.ov?1:0]),[...sel],isel]);if(key!==lastLeftKey){lastLeftKey=key;slidesPanelOf=null;$('#left').innerHTML=layersHTML()}}
     else{const key=JSON.stringify([file.slides.map(s=>s.id),file.cur,ctx.items,ctx.bg]);if(key!==lastLeftKey){lastLeftKey=key;updateSlidesPanel()}}
   }
-  if(rightOpen&&!($('#right').contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))){const its=[...sel].map(byId).filter(Boolean);const key=JSON.stringify([its,ctx.bg,mode,iselValid()&&isel]);if(key!==lastRightKey){lastRightKey=key;$('#right').innerHTML=inspectorHTML(its)}}
+  if(rightOpen&&!($('#right').contains(document.activeElement)&&/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))){const its=[...sel].map(byId).filter(Boolean);const key=JSON.stringify([its,ctx.bg,mode,iselValid()&&isel,mode==='design'&&protoTab&&topFrames().map(f=>[f.id,f.name,f.start])]);if(key!==lastRightKey){lastRightKey=key;$('#right').innerHTML=inspectorHTML(its)}}
 }
 const LICON={component:'<path d="M12 3l4 4-4 4-4-4zM12 13l4 4-4 4-4-4zM7 8l4 4-4 4-4-4zM17 8l4 4-4 4-4-4z"/>',frame:'<path d="M7 3v18M17 3v18M3 7h18M3 17h18"/>',rect:'<rect x="4" y="5" width="16" height="14"/>',ellipse:'<ellipse cx="12" cy="12" rx="8" ry="7"/>',diamond:'<path d="M12 3l9 9-9 9-9-9z"/>',text:'<path d="M5 6V4h14v2M12 4v16"/>',pen:'<path d="M4 20c4-2 6-10 16-16"/>',connector:'<path d="M5 19L19 5M12 5h7v7"/>',image:'<rect x="3" y="4" width="18" height="16"/><path d="M21 16l-5-5-9 9"/>',video:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.2v5.6l4.8-2.8z"/>',sticky:'<path d="M4 4h16v10l-6 6H4z"/>'};
 const layerName=i=>i.name||(i.text?String(i.text).split('\n')[0].slice(0,40):({table:'Table',emoji:i.emoji||'Stamp',code:'Code',link:'Link',triangle:'Triangle',star:'Star',polygon:'Polygon',hexagon:'Hexagon',parallelogram:'Parallelogram',arrowRight:'Arrow',arrowLeft:'Arrow',chevron:'Chevron',frame:'Frame',rect:'Rectangle',ellipse:'Ellipse',diamond:'Diamond',text:'Text',pen:'Drawing',connector:'Arrow',image:'Image',video:'Video',sticky:'Sticky'}[i.type]||SHAPE_NAMES[i.type]));
@@ -1469,6 +1469,7 @@ const fld=(lbl,key,val,type='number',extra='')=>`<div class="fld"><b>${lbl}</b><
 function colorRow(label,key,val){const none=!val||val==='none';return`<div class="row"><label>${label}</label><div class="fld"><input type="color" data-k="${key}" value="${hex(val)}"><input data-k="${key}" data-hex="1" value="${none?'None':esc(val)}"></div><button data-act="clear-${key}" title="Remove ${label.toLowerCase()}" style="min-width:30px;height:30px">${none?'+':'−'}</button></div>`}
 function inspectorHTML(its){
   let h='';
+  if(mode==='design'){if(protoTab)return protoTabsHTML()+protoHTML(its);h=protoTabsHTML()}
   if(!its.length){
     if(mode==='present'){h+=`<div class="sec"><h5>Slide ${file.cur+1}</h5>${colorRow('Background','bg',ctx.bg||'#ffffff')}<div class="row"><label>Transition</label><div class="fld"><select data-k="trans">${[['','None'],['fade','Fade'],['slide','Slide in'],['zoom','Zoom'],['rise','Rise']].map(([v,n])=>`<option value="${v}" ${(ctx.trans||'')===v?'selected':''}>${n}</option>`).join('')}</select></div></div><div class="btnrow"><button data-act="trans-all">Use this transition on all slides</button></div></div>`;
       h+=`<div class="sec"><h5>Speaker notes</h5><textarea data-k="notes" placeholder="Notes only you see while presenting">${esc(ctx.notes||'')}</textarea></div>`;
@@ -1661,6 +1662,7 @@ stage.addEventListener('pointerdown',e=>{
   if(vedit&&tool==='select'&&veditDown(e,w))return;
   const hd=e.target.dataset&&e.target.dataset.handle;
   if(hd){const it=byId([...sel][0]);act={kind:'resize',h:hd,it,start:{...bbox(it)},tree:mode==='design'&&it.type==='frame'&&!it.instanceOf?kidTree(it):null,fs0:defFs(it),tcol:it.colW&&it.colW.slice(),trow:it.rowH&&it.rowH.slice(),snap:snapOf(),moved:false};return}
+  {const pl=e.target.closest&&e.target.closest('[data-plink]');const it=pl&&byId(pl.dataset.plink);if(it){act={kind:'plink',it,w,hover:null};drawOverlay();return}}
   const endH=e.target.dataset&&e.target.dataset.end;
   if(endH){const c=byId(e.target.dataset.cid);snapshot();act={kind:'connEnd',c,end:endH};return}
   if(tool==='select'){
@@ -1721,6 +1723,7 @@ stage.addEventListener('pointermove',e=>{
         if(act.tree){const nb={x:it.x,y:it.y,w:it.w,h:it.h};if(e.ctrlKey||e.metaKey){placeTree(it,s,s,act.tree);Object.assign(it,nb)}else placeTree(it,s,nb,act.tree)}
         applyLayouts()}
       render();break}
+    case'plink':{act.w=w;const f=protoFrameAt(w);act.hover=f&&f!==act.it&&f!==topFrameOf(act.it)?f.id:null;drawOverlay();break}
     case'connEnd':{const t=itemAtWorld(w);act.c[act.end]=t&&t.type!=='frame'?{id:t.id}:{x:w.x,y:w.y};if(t&&act.c[act.end==='from'?'to':'from'].id===t.id)act.c[act.end]={x:w.x,y:w.y};render();break}
     case'marq':{marq.x1=w.x;marq.y1=w.y;const r={x:Math.min(marq.x0,marq.x1),y:Math.min(marq.y0,marq.y1),x2:Math.max(marq.x0,marq.x1),y2:Math.max(marq.y0,marq.y1)};
       sel=new Set(act.base);for(const it of ctx.items){if(it.hidden)continue;const b=bbox(it);if(it.type==='frame'){if(b.x>=r.x&&b.y>=r.y&&b.x+b.w<=r.x2&&b.y+b.h<=r.y2)sel.add(it.id);continue}if(!it.locked&&b.x<r.x2&&b.x+b.w>r.x&&b.y<r.y2&&b.y+b.h>r.y)sel.add(it.id)}sel=expandGroups(sel);render();break}
@@ -1762,6 +1765,7 @@ function endPtr(e){
       if(Math.hypot(p.x-q.x,p.y-q.y)>10){snapshot();const c={id:uid(),type:'connector',from:draft.from,to,stroke:mode==='jam'?lastInk:autoInk(),text:''};if(mode!=='jam')c.sw=mode==='present'?5:2;ctx.items.push(c);sel=new Set([c.id]);save()}
       draft=null;setTool('select');break}
     case'create':createFromDraft();break;
+    case'plink':protoLinkDone(a);break;
   }
   render();
 }
@@ -1842,12 +1846,15 @@ function fit(anim){anim=anim===true;if(mode==='present')return fitRect({x:0,y:0,
 /* ---------- keyboard ---------- */
 addEventListener('keydown',e=>{
   if($('#player').classList.contains('show')){playKey(e);return}
+  if(proto){protoKey(e);return}
   if(editing||['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return;
   if(S.active==='home'||$('#modal').classList.contains('show'))return;
   const m=e.metaKey||e.ctrlKey,k=e.key.toLowerCase();
   if(e.code==='Space'&&!space){space=true;stage.style.cursor='grab';e.preventDefault();return}
   if(m&&k==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if(m&&k==='y'){e.preventDefault();redo();return}
+  if(m&&e.key==='Enter'&&mode==='design'){e.preventDefault();protoPlay();return}
+  if(!m&&!e.altKey&&e.shiftKey&&e.code==='KeyE'&&mode==='design'){e.preventDefault();setProtoTab(!protoTab);return}
   if(m&&k==='a'){e.preventDefault();sel=new Set(ctx.items.filter(i=>!i.hidden).map(i=>i.id));render();return}
   if(m&&k==='d'){e.preventDefault();snapshot();dupSel();save();render();return}
   if(m&&k==='g'&&!e.altKey){e.preventDefault();snapshot();e.shiftKey?ungroupSel():groupSel();save();render();return}
@@ -2627,6 +2634,310 @@ $('#player').addEventListener('pointerdown',e=>{if(e.target.closest('#playBar,vi
 $('#player').addEventListener('pointerup',e=>{if(!swipe||e.target.closest('#playBar,video'))return;const dx=e.clientX-swipe.x;swipe=null;if(Math.abs(dx)>50)step(dx<0?1:-1);else{step(e.clientX<innerWidth*0.25?-1:1)}$('#playBar').classList.add('show');clearTimeout(play.t);play.t=setTimeout(()=>$('#playBar').classList.remove('show'),1800)});
 document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&$('#player').classList.contains('show')){/* leave player open; Esc already handled */}});
 $('#playBtn').onclick=play;
+
+/* ---------- prototyping (Design) ----------
+   item.proto=[{on,do,to,url,tr,dir,dur,wait}] links a layer to a frame; frame.start='Flow 1' marks a flow's starting frame.
+   Boards converted from Figma keep Figma's own interactions ({trigger, actions}) and file/page `flows`: ixs() and startOf() read both.
+   frame.scroll='v'|'h'|'both' scrolls its overflow in Play (vp=[w,h]: visible size of a top-level frame); child.pin=true stays put while it scrolls.
+   Prototype tab (Shift+E) edits them and draws the links on the canvas; Play (Ctrl/⌘+Enter) runs them full window. See FORMAT.md. */
+let protoTab=localStorage.getItem('drift:protoTab')==='1',proto=null;
+const P_ON=[['click','On click'],['hover','While hovering'],['enter','Mouse enter'],['delay','After delay']];
+const P_DO=[['go','Navigate to'],['overlay','Open overlay'],['swap','Swap overlay'],['scroll','Scroll to'],['back','Back'],['close','Close overlay'],['url','Open link']];
+const P_TR=[['instant','Instant'],['dissolve','Dissolve'],['smart','Smart animate'],['move','Move in'],['moveout','Move out'],['push','Push'],['slide','Slide in'],['slideout','Slide out']];
+const P_DIR=[['left','←','Move left'],['right','→','Move right'],['up','↑','Move up'],['down','↓','Move down']];
+const P_SCROLL=[['','No scrolling'],['v','Vertical'],['h','Horizontal'],['both','Both directions']];
+const P_TOFRAME=d=>d==='go'||d==='overlay'||d==='swap';
+const P_ANIM=d=>P_TOFRAME(d);
+// Figma's interaction records → Driftboard's (one entry per action)
+const F_ON={ON_CLICK:'click',ON_PRESS:'click',ON_DRAG:'click',MOUSE_DOWN:'click',MOUSE_UP:'click',ON_HOVER:'hover',MOUSE_ENTER:'enter',AFTER_TIMEOUT:'delay'};
+const F_TR={DISSOLVE:'dissolve',SMART_ANIMATE:'smart',SCROLL_ANIMATE:'smart',MOVE_IN:'move',MOVE_OUT:'moveout',PUSH:'push',SLIDE_IN:'slide',SLIDE_OUT:'slideout'};
+const F_DIR={LEFT:'left',RIGHT:'right',TOP:'up',BOTTOM:'down'};
+const F_NAV={NAVIGATE:'go',OVERLAY:'overlay',SWAP:'swap',SCROLL_TO:'scroll'};
+const msOf=(v,def)=>v==null||!isFinite(+v)?def:+v<20?Math.round(+v*1000):Math.round(+v);// Figma gives seconds (REST) or ms (plugin)
+// a Figma node id inside a converted board: the converter prefixed ids per file ('fg<hash>_1_23'), so borrow the prefix of the layer that links
+function mapFig(it,d){if(!d||/^fg[0-9a-z]+_/.test(d))return d;const m=/^(fg[0-9a-z]+_)/.exec(it&&it.id||'');return m?m[1]+String(d).replace(/[^0-9a-zA-Z]/g,'_'):d}
+function figAct(a,on,it,t){if(!a)return null;const o={on};if(on==='delay')o.wait=msOf(t&&t.timeout,800);
+  if(a.type==='BACK')o.do='back';else if(a.type==='CLOSE')o.do='close';else if(a.type==='URL'){if(!a.url)return null;o.do='url';o.url=a.url}
+  else if(a.type==='NODE'){if(!a.destinationId)return null;const tr=a.transition;
+    if(a.navigation==='CHANGE_TO'){o.do='change';o.to=mapFig(it,a.destinationId);o.tr=tr&&F_TR[tr.type]||'instant';if(tr&&tr.duration!=null)o.dur=msOf(tr.duration,300);return o}
+    o.do=F_NAV[a.navigation||'NAVIGATE'];if(!o.do)return null;o.to=mapFig(it,a.destinationId);
+    if(P_ANIM(o.do)){o.tr=tr&&F_TR[tr.type]||'instant';if(tr&&F_DIR[tr.direction])o.dir=F_DIR[tr.direction];if(tr&&tr.duration!=null)o.dur=msOf(tr.duration,300)}}
+  else if(a.type==='SET_VARIABLE'||a.type==='CONDITIONAL'){o.do='logic';o.act=a}// Figma variables: played by protoLogic, not editable here
+  else return null;return o}
+function figIx(x,it){const t=x.trigger||{},on=F_ON[t.type];if(!on)return[];
+  const acts=x.actions||(x.action?[x.action]:[]);return acts.map(a=>figAct(a,on,it,t)).filter(Boolean)}
+const ixMemo=new WeakMap();
+function ixs(it){const P=it&&it.proto;if(!Array.isArray(P)||!P.length)return[];if(!P.some(x=>x&&x.trigger))return P.filter(Boolean);
+  let c=ixMemo.get(P);if(!c){c=P.flatMap(x=>!x?[]:x.trigger?figIx(x,it):[x]);ixMemo.set(P,c)}return c}
+// an instance with no interactions of its own uses its main component's, like Figma
+function ixsOf(it){const L=ixs(it);if(L.length||!it||!it.instanceOf)return L;const cf=compFind(it.instanceOf);return cf&&cf.m&&cf.m!==it?ixs(cf.m):[]}
+// every frame a link can lead to, including the ones inside Figma's if/else blocks
+function protoDests(it){const out=[];const walk=(a,dash)=>{if(!a)return;if(a.type==='NODE'&&a.destinationId&&a.navigation!=='CHANGE_TO'&&a.navigation!=='SCROLL_TO')out.push({to:mapFig(it,a.destinationId),dash});for(const b of a.conditionalBlocks||[])for(const c of b.actions||[])walk(c,true)};
+  for(const ix of ixs(it)){if(ix.do==='logic')walk(ix.act,true);else if(P_TOFRAME(ix.do||'go')&&ix.to)out.push({to:ix.to,dash:ix.do!=='go'})}return out}
+function protoMut(it){const L=ixs(it).map(x=>({...x}));it.proto=L;return L}// editing a Figma record turns it into Driftboard's own
+const flowsList=()=>{const o=file&&file.pages?file.pages[file.page||0]:file;return o&&Array.isArray(o.flows)?o.flows:[]};
+const startOf=f=>f.start||(flowsList().find(x=>x&&x.start===f.id)||{}).name||'';
+function dropFlow(f){const o=file.pages?file.pages[file.page||0]:file;if(Array.isArray(o.flows)){o.flows=o.flows.filter(x=>x&&x.start!==f.id);if(!o.flows.length)delete o.flows}}
+function setProtoTab(on){protoTab=!!on;localStorage.setItem('drift:protoTab',protoTab?'1':'0');lastRightKey='';render()}
+// top-level frames of this page = the screens a prototype moves between (cached briefly: pointer moves re-render often)
+let topCache=null;
+function topFrames(){const L=ctx.items,now=performance.now();if(topCache&&topCache.L===L&&topCache.n===L.length&&now-topCache.t<400)return topCache.out;
+  const frs=L.filter(f=>f.type==='frame'&&!f.hidden);const bs=new Map(frs.map(f=>[f,bbox(f)]));
+  const out=frs.filter(f=>!f.parent&&!frs.some(o=>o!==f&&bs.get(o).w*bs.get(o).h>=bs.get(f).w*bs.get(f).h&&inside(bs.get(f),bs.get(o))));
+  topCache={L,n:L.length,t:now,out};return out}
+const topFrameOf=it=>it&&topFrames().find(f=>f===it||inside(bbox(it),bbox(f))||hasAncestor(it,f.id));
+const pointIn=(w,b)=>w.x>=b.x&&w.x<=b.x+b.w&&w.y>=b.y&&w.y<=b.y+b.h;
+function protoFrameAt(w){let best=null,ba=Infinity;for(const f of topFrames()){const b=bbox(f);if(pointIn(w,b)&&b.w*b.h<ba){best=f;ba=b.w*b.h}}return best}
+// the frames an item sits in, nearest first
+function framesAround(it){return ctx.items.filter(f=>f.type==='frame'&&f!==it&&(hasAncestor(it,f.id)||inside(bbox(it),bbox(f)))).sort((a,b)=>bbox(a).w*bbox(a).h-bbox(b).w*bbox(b).h)}
+
+/* inspector: Design | Prototype tabs */
+const protoTabsHTML=()=>`<div class="ptabs"><button data-ptab="0" class="${protoTab?'':'on'}">Design</button><button data-ptab="1" class="${protoTab?'on':''}">Prototype</button></div>`;
+const pSelect=(k,opts,v,n)=>`<select data-pk="${k}"${n!=null?` data-n="${n}"`:''}>${opts.map(([a,b])=>`<option value="${esc(a)}" ${v===a?'selected':''}>${esc(b)}</option>`).join('')}</select>`;
+function protoHTML(its){const tops=topFrames();let h='';
+  if(!its.length){const flows=tops.filter(startOf);
+    h+=`<div class="sec"><h5>Flows</h5>${flows.length?flows.map(f=>`<div class="row pflow"><button data-pact="play" data-fid="${f.id}" title="Play this flow">▶</button><span class="pname">${esc(startOf(f))}</span><span class="pmuted">${esc(f.name||'Frame')}</span></div>`).join(''):'<div class="empty">No starting points yet. Select a frame and press “Add starting point”, or just press ▶ Play to start from the first frame.</div>'}</div>`;
+    h+=`<div class="sec"><h5>How to prototype</h5><div class="empty" style="font-size:12px">Select a button or any layer, then drag the blue ⊕ on its right edge onto another frame. That makes a click link. Change what starts it, where it goes and how it animates here. Smart animate moves layers with the same name from one frame to the next. Select a frame to make its overflow scroll. ▶ Play (Ctrl/⌘+Enter) tries it out: click your hotspots, ← or Backspace goes back, R restarts, H shows hotspots, Esc closes. Shift+E switches between Design and Prototype.</div></div>`;
+    return h}
+  if(its.length>1)return`<div class="sec"><h5>${its.length} selected</h5><div class="empty">Select one layer to add interactions.</div></div>`;
+  const it=its[0];
+  if(it.type==='connector')return'<div class="sec"><div class="empty">Arrows can’t have interactions. Pick a shape, text, image or frame.</div></div>';
+  const top=tops.includes(it);
+  if(top){const st=startOf(it);h+=`<div class="sec"><h5>Flow starting point</h5>${st?`<div class="row"><label>Name</label><div class="fld"><input data-pk="start" value="${esc(st)}"></div><button data-pact="unstart" title="Remove starting point">✕</button></div>`:''}<div class="btnrow">${st?'':'<button data-pact="start">＋ Add starting point</button>'}<button data-pact="play" data-fid="${it.id}">▶ Play from here</button></div></div>`}
+  if(it.type==='frame'){h+=`<div class="sec"><h5>Scrolling</h5><div class="row"><label>Overflow</label><div class="fld">${pSelect('scroll',P_SCROLL,it.scroll||'')}</div></div>`;
+    if(it.scroll&&top)h+=`<div class="row"><label>Screen</label><div class="fld"><b>W</b><input type="number" min="1" data-pk="vpw" value="${it.vp?it.vp[0]:''}" placeholder="${num(it.w)}"></div><div class="fld"><b>H</b><input type="number" min="1" data-pk="vph" value="${it.vp?it.vp[1]:''}" placeholder="${num(it.h)}"></div></div><div class="empty" style="font-size:12px;padding-top:2px">Leave the screen size empty to scroll whatever spills past the frame’s edges. Set a smaller screen to scroll a tall frame inside it.</div>`;
+    else if(it.scroll)h+='<div class="empty" style="font-size:12px;padding-top:2px">Layers that spill past this frame’s edges scroll in Play.</div>';
+    h+='</div>'}
+  if(framesAround(it).some(f=>f.scroll))h+=`<div class="sec"><h5>When scrolling</h5><div class="btnrow"><button data-pact="pin" class="${it.pin?'on':''}">📌 Stay in place</button></div></div>`;
+  const L=ixs(it);
+  h+=`<div class="sec"><h5>Interactions <button data-pact="add" title="Add interaction">＋</button></h5>`;
+  if(!L.length)h+='<div class="empty">None yet. Press ＋, or drag the blue ⊕ on the canvas onto a frame.</div>';
+  L.forEach((ix,n)=>h+=protoRowHTML(ix,n,tops,it));
+  return h+'</div>'}
+function protoRowHTML(ix,n,tops,it){
+  const d=ix.do||'go',tr=ix.tr||'instant';
+  if(d==='logic'||d==='change'){const on=(P_ON.find(x=>x[0]===(ix.on||'click'))||P_ON[0])[1];const what=d==='change'?'Change to “'+esc(layerName(byId(ix.to)||{type:'frame',name:'another variant'}))+'”':ix.act.type==='CONDITIONAL'?'If / else on variables (from Figma)':'Set a variable (from Figma)';
+    return`<div class="pix"><div class="row"><label>When</label><div class="fld">${on}</div><button data-pact="del" data-n="${n}" title="Remove this interaction">✕</button></div><div class="row"><label>Do</label><div class="fld" title="Plays in ▶ Play. Edit it in Figma, or remove it here.">${what}</div></div></div>`}
+  let h=`<div class="pix"><div class="row"><label>When</label><div class="fld">${pSelect('on',P_ON,ix.on||'click',n)}</div><button data-pact="del" data-n="${n}" title="Remove this interaction">✕</button></div>`;
+  if(ix.on==='delay')h+=`<div class="row"><label>Wait</label><div class="fld"><input type="number" min="0" step="100" data-pk="wait" data-n="${n}" value="${ix.wait??800}"><b style="width:auto">ms</b></div></div>`;
+  h+=`<div class="row"><label>Do</label><div class="fld">${pSelect('do',P_DO,d,n)}</div></div>`;
+  if(P_TOFRAME(d)){const gone=ix.to&&!tops.some(f=>f.id===ix.to);
+    h+=`<div class="row"><label>To</label><div class="fld"><select data-pk="to" data-n="${n}"><option value="">Choose a frame…</option>${gone?`<option value="${esc(ix.to)}" selected>(frame was deleted)</option>`:''}${tops.filter(f=>f!==it).map(f=>`<option value="${f.id}" ${ix.to===f.id?'selected':''}>${esc(f.name||'Frame')}</option>`).join('')}</select></div></div>`;
+    h+=`<div class="row"><label>Animate</label><div class="fld">${pSelect('tr',P_TR,tr,n)}</div></div>`;
+    if(tr!=='instant')h+=`<div class="row"><label></label>${tr==='dissolve'||tr==='smart'?'':`<div class="pdirs">${P_DIR.map(([v,a,t])=>`<button data-pact="dir" data-n="${n}" data-v="${v}" class="${(ix.dir||'left')===v?'on':''}" title="${t}">${a}</button>`).join('')}</div>`}<div class="fld" style="flex:0 0 84px"><input type="number" min="0" max="10000" step="50" data-pk="dur" data-n="${n}" value="${ix.dur??300}" title="Duration"><b style="width:auto">ms</b></div></div>`}
+  if(d==='scroll'){const tf=topFrameOf(it);const cand=tf?withFrameKids([tf]).filter(i=>i!==tf&&i!==it&&!i.hidden):[];
+    h+=`<div class="row"><label>To</label><div class="fld"><select data-pk="to" data-n="${n}"><option value="">Choose a layer…</option>${cand.map(i=>`<option value="${i.id}" ${ix.to===i.id?'selected':''}>${esc(layerName(i))}</option>`).join('')}</select></div></div>`}
+  if(d==='url')h+=`<div class="row"><label>Link</label><div class="fld"><input data-pk="url" data-n="${n}" value="${esc(ix.url||'')}" placeholder="https://…"></div></div>`;
+  return h+'</div>'}
+$('#right').addEventListener('click',e=>{const t=e.target.closest('[data-ptab]');if(t){setProtoTab(t.dataset.ptab==='1');return}
+  const b=e.target.closest('[data-pact]');if(!b)return;const a=b.dataset.pact;
+  if(a==='play'){protoPlay(byId(b.dataset.fid));return}
+  const it=selList()[0];if(!it)return;snapshot();const n=+b.dataset.n;
+  if(a==='add')protoMut(it).push({on:'click',do:'go',tr:'instant'});
+  else if(a==='del'){const L=protoMut(it);L.splice(n,1);if(!L.length)delete it.proto}
+  else if(a==='dir'){const L=protoMut(it);if(L[n])L[n].dir=b.dataset.v}
+  else if(a==='start'){const used=new Set(topFrames().map(startOf).filter(Boolean));let k=1;while(used.has('Flow '+k))k++;it.start='Flow '+k}
+  else if(a==='unstart'){delete it.start;dropFlow(it)}
+  else if(a==='pin'){if(it.pin)delete it.pin;else it.pin=true}
+  dropSnapshotIfSame();lastRightKey='';save();render()});
+$('#right').addEventListener('change',e=>{const el=e.target,k=el.dataset.pk;if(!k)return;const it=selList()[0];if(!it)return;snapshot();
+  if(k==='start'){if(el.value.trim()){it.start=el.value.trim();dropFlow(it)}}
+  else if(k==='scroll'){if(el.value)it.scroll=el.value;else{delete it.scroll;delete it.vp}}
+  else if(k==='vpw'||k==='vph'){const v=Math.round(+el.value)||0;const vp=it.vp?it.vp.slice():[0,0];vp[k==='vpw'?0:1]=v>0?v:0;if(!vp[0]&&!vp[1])delete it.vp;else it.vp=[vp[0]||Math.round(it.w),vp[1]||Math.round(it.h)]}
+  else{const L=protoMut(it),ix=L[+el.dataset.n];if(ix){let v=el.value;
+    if(k==='wait'||k==='dur')v=Math.max(0,Math.min(60000,Math.round(+v||0)));
+    if(v==='')delete ix[k];else ix[k]=v;
+    if(k==='do'){if(!P_TOFRAME(v)&&v!=='scroll')delete ix.to;else if(v==='scroll'||P_TOFRAME(v)!==P_TOFRAME(L[+el.dataset.n].do))delete ix.to;if(!P_ANIM(v)){delete ix.tr;delete ix.dir;delete ix.dur}else if(!ix.tr)ix.tr='instant';if(v!=='url')delete ix.url}
+    if(k==='on'&&v!=='delay')delete ix.wait}}
+  dropSnapshotIfSame();lastRightKey='';save();render()});
+
+/* canvas: links, flow badges and the ⊕ handle (Prototype tab only) */
+function protoCurve(a,b){// a,b screen rects: leave a from the side facing b, enter b on the side facing a
+  const ac={x:a.x+a.w/2,y:a.y+a.h/2},bc={x:b.x+b.w/2,y:b.y+b.h/2};let p,q,n1,n2;
+  if(b.x>=a.x+a.w||(b.x+b.w<=a.x)){const r=b.x>=a.x+a.w;p={x:r?a.x+a.w:a.x,y:ac.y};n1={x:r?1:-1,y:0};q={x:r?b.x:b.x+b.w,y:Math.max(b.y+12,Math.min(b.y+b.h-12,ac.y))};n2={x:r?-1:1,y:0}}
+  else{const dn=bc.y>ac.y;p={x:ac.x,y:dn?a.y+a.h:a.y};n1={x:0,y:dn?1:-1};q={x:Math.max(b.x+12,Math.min(b.x+b.w-12,ac.x)),y:dn?b.y:b.y+b.h};n2={x:0,y:dn?-1:1}}
+  return{p,q,n2,d:protoD(p,n1,q,n2)}}
+function protoD(p,n1,q,n2){const k=Math.max(30,Math.hypot(q.x-p.x,q.y-p.y)/2.5);return`M${p.x},${p.y} C${p.x+n1.x*k},${p.y+n1.y*k} ${q.x+n2.x*k},${q.y+n2.y*k} ${q.x},${q.y}`}
+function protoArrow(q,n,col){const ux=-n.x,uy=-n.y,px=-uy,py=ux;return`<path d="M${q.x},${q.y} L${q.x-ux*9+px*5},${q.y-uy*9+py*5} L${q.x-ux*9-px*5},${q.y-uy*9-py*5}z" fill="${col}"/>`}
+function protoOverlay(){if(mode!=='design'||!protoTab)return'';let h='';const col='#3b6df0';
+  const sr=it=>{const b=bbox(it),p=toS(b.x,b.y);return{x:p.x,y:p.y,w:b.w*view.z,h:b.h*view.z}};
+  for(const f of topFrames()){const st=startOf(f);if(st){const p=toS(f.x,f.y),t=esc(st),w=t.length*6.6+30;h+=`<g pointer-events="none" transform="translate(${p.x},${p.y-46})"><rect width="${w}" height="20" rx="5" fill="${col}"/><path d="M8 5.5l7 4.5-7 4.5z" fill="#fff"/><text x="20" y="14" font-size="11.5" fill="#fff">${t}</text></g>`}}
+  const hasSel=sel.size>0;
+  for(const it of ctx.items){if(!it.proto||it.hidden)continue;const seen=new Set();for(const ds of protoDests(it)){if(seen.has(ds.to))continue;seen.add(ds.to);const f=byId(ds.to);if(!f||f===it||f.type!=='frame')continue;
+    const on=sel.has(it.id),c=protoCurve(sr(it),sr(f));const o=hasSel&&!on?.35:1;
+    h+=`<g pointer-events="none" opacity="${o}"><path d="${c.d}" fill="none" stroke="${col}" stroke-width="${on?2:1.5}"${ds.dash?' stroke-dasharray="6 4"':''}/><circle cx="${c.p.x}" cy="${c.p.y}" r="3.5" fill="${col}"/>${protoArrow(c.q,c.n2,col)}</g>`}}
+  const one=sel.size===1&&byId([...sel][0]);
+  if(act&&act.kind==='plink'){const a=sr(act.it),p={x:a.x+a.w,y:a.y+a.h/2},m=toS(act.w.x,act.w.y);const hv=act.hover&&byId(act.hover);
+    if(hv){const r=sr(hv);h+=`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="rgba(59,109,240,.06)" stroke="${col}" stroke-width="2" pointer-events="none"/>`;const c=protoCurve(a,r);h+=`<path d="${c.d}" fill="none" stroke="${col}" stroke-width="2" pointer-events="none"/>${protoArrow(c.q,c.n2,col)}`}
+    else h+=`<path d="${protoD(p,{x:1,y:0},m,{x:m.x>p.x?-1:1,y:0})}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="5 4" pointer-events="none"/><circle cx="${m.x}" cy="${m.y}" r="4" fill="${col}" pointer-events="none"/>`}
+  else if(one&&one.type!=='connector'&&!editing){const a=sr(one),x=a.x+a.w+(isTouchDevice?22:16),y=a.y+a.h/2,r=isTouchDevice?12:8;
+    h+=`<g data-plink="${one.id}" style="cursor:crosshair"><title>Drag onto a frame to link</title><circle cx="${x}" cy="${y}" r="${r+6}" fill="transparent"/><circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="${col}" stroke-width="2"/><path d="M${x-r/2},${y}h${r}M${x},${y-r/2}v${r}" stroke="${col}" stroke-width="2"/></g>`}
+  return h}
+function protoLinkDone(a){const f=a.hover&&byId(a.hover);if(!f)return;snapshot();const L=protoMut(a.it);
+  const ix=L.find(x=>(x.on||'click')==='click'&&P_TOFRAME(x.do||'go'));if(ix)ix.to=f.id;else L.push({on:'click',do:'go',to:f.id,tr:'instant'});
+  lastRightKey='';save();toast('Click “'+layerName(a.it)+'” → '+(f.name||'Frame'))}
+
+/* the player */
+function protoStartFrame(f){if(f&&f.type==='frame')return f;const t=topFrameOf(selList()[0]);if(t)return t;const tops=topFrames();
+  return tops.find(startOf)||tops.slice().sort((a,b)=>a.y-b.y||a.x-b.x)[0]}
+function protoPlay(f){if(mode!=='design'||proto)return;endEdit();f=protoStartFrame(f);if(!f){toast('Draw a frame first: a prototype plays your frames');return}
+  pauseVideos();if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();const el=document.createElement('div');el.id='proto';
+  el.innerHTML=`<div class="pbar"><span class="ptitle"></span><button data-pp="back" title="Back (← or Backspace)">‹ Back</button><button data-pp="restart" title="Restart (R)">↺ Restart</button><button data-pp="hints" title="Always show hotspots (H)">Hotspots</button><button data-pp="full" title="Full screen (F)">⛶</button><button data-pp="exit" title="Close (Esc)">✕</button></div><div class="pview"><div class="pdev"></div></div>`;
+  document.body.appendChild(el);
+  proto={el,view:el.querySelector('.pview'),dev:el.querySelector('.pdev'),root:f,hist:[],cur:null,ovs:[],timers:[],hover:null,hov:null,vars:{},swaps:new Map(),hints:localStorage.getItem('drift:hints')==='1'};
+  el.classList.toggle('hints',proto.hints);el.querySelector('[data-pp=hints]').classList.toggle('on',proto.hints);
+  el.querySelector('.pbar').addEventListener('click',e=>{const b=e.target.closest('[data-pp]');if(!b)return;const a=b.dataset.pp;
+    if(a==='back')protoBack();else if(a==='restart')protoRestart();else if(a==='hints')protoHints();else if(a==='full')protoFull();else protoStop()});
+  proto.view.addEventListener('click',protoClick);proto.view.addEventListener('pointermove',protoMove);proto.view.addEventListener('pointerleave',()=>protoUnhover());
+  addEventListener('resize',protoRelayout);
+  protoShow(f,null,false,null)}
+function protoStop(){if(!proto)return;protoClear();proto.el.querySelectorAll('video').forEach(v=>v.pause());proto.el.remove();removeEventListener('resize',protoRelayout);
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});proto=null}
+function protoClear(){for(const t of proto.timers)clearTimeout(t);proto.timers=[];proto.hover=null;proto.hov=null}
+const vpOf=f=>f.scroll&&Array.isArray(f.vp)&&f.vp[0]>0&&f.vp[1]>0?{x:f.x,y:f.y,w:+f.vp[0],h:+f.vp[1]}:{x:f.x,y:f.y,w:f.w,h:f.h};
+function protoScale(f){const r=proto.view.getBoundingClientRect(),v=vpOf(f);return Math.min(1,(r.width-48)/v.w,(r.height-48)/v.h)||1}
+// one svg of `list` showing world box r at scale s; hotspots are drawn inside it so they scroll along
+// lookups see the whole page (main components, their layers) with this screen's stand-ins (swapped variants, scroll ghosts) on top
+function protoSVGEl(list,r,s,extra){const box=document.createElement('div');let inner;const ov=new Map();for(const x of [...(extra||[]),...list])ov.set(x.id,x);
+  const look=ctx.items.map(i=>ov.get(i.id)||i);const o=ctx;ctx={id:'_tmp',items:look,_proto:true};playDraw=true;
+  try{inner=clipMaskDefs(list)+order(list).map(itemWrapped).join('')+labelsSVG(list,1)}finally{playDraw=false;ctx=o}
+  let hot='';for(const it of list){if(it.hidden||!ixsOf(it).some(x=>x.on!=='delay'))continue;const b=bbox(it);hot+=`<rect class="phot" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>`}
+  box.innerHTML=`<svg xmlns="${NS}" width="${r.w*s}" height="${r.h*s}" viewBox="${r.x} ${r.y} ${r.w} ${r.h}" preserveAspectRatio="none">${$('#stage defs').outerHTML}<style>${exportCss()}</style>${inner}<g pointer-events="none">${hot}</g></svg>`;
+  const svg=box.firstElementChild;svg.__vb=r;svg.__s=s;return svg}
+// a frame as it plays: a plain picture, or a scrolling box (with its pinned layers on top); scrolling frames inside it become their own boxes
+const protoSw=x=>proto&&proto.swaps.has(x.id)?{...x,instanceOf:proto.swaps.get(x.id)}:x;// variants swapped while playing
+function protoBox(fr,s,list0){const V=vpOf(fr);const all=(list0||withFrameKids([fr])).filter(i=>i!==fr).map(protoSw);
+  const nested=all.filter(i=>i.type==='frame'&&i.scroll&&!all.some(o=>o!==i&&o.type==='frame'&&o.scroll&&hasAncestor(i,o.id)));
+  const inN=new Set();const sub=new Map();for(const nf of nested){const k=withFrameKids([nf]);sub.set(nf,k);for(const c of k)inN.add(c.id)}
+  const own=all.filter(i=>!inN.has(i.id));const host=document.createElement('div');host.className='pbox';
+  Object.assign(host.style,{width:V.w*s+'px',height:V.h*s+'px'});
+  const place=(el,x,y)=>{Object.assign(el.style,{position:'absolute',left:x+'px',top:y+'px'});return el};
+  let content=host,C=V;
+  if(!fr.scroll){host.appendChild(protoSVGEl([fr,...own],V,s))}
+  else{// the frame's own fill stays put; everything else scrolls, except pinned layers
+    const ext=shownBounds(own.filter(i=>!i.pin))||V;const hx=fr.scroll!=='v',vy=fr.scroll!=='h';
+    C={x:V.x,y:V.y,w:hx?Math.max(V.w,ext.x+ext.w-V.x):V.w,h:vy?Math.max(V.h,ext.y+ext.h-V.y):V.h};
+    const bg={...fr,w:V.w,h:V.h,scroll:null};host.appendChild(place(protoSVGEl([bg],V,s),0,0));
+    const sc=document.createElement('div');sc.className='pscroll';Object.assign(sc.style,{width:V.w*s+'px',height:V.h*s+'px',overflowX:hx?'auto':'hidden',overflowY:vy?'auto':'hidden'});
+    const ghost={...fr,clip:false,hidden:true};const lk=[ghost,...own];
+    const inner=document.createElement('div');Object.assign(inner.style,{position:'relative',width:C.w*s+'px',height:C.h*s+'px'});
+    inner.appendChild(protoSVGEl(own.filter(i=>!i.pin),C,s,lk));sc.appendChild(inner);place(sc,0,0);host.appendChild(sc);content=inner;
+    const pins=own.filter(i=>i.pin);if(pins.length){const p=place(protoSVGEl(pins,V,s,lk),0,0);p.classList.add('ppin');host.appendChild(p)}}
+  for(const nf of nested){const b=protoBox(nf,s,sub.get(nf));const nb=bbox(nf);place(b,(nb.x-C.x)*s,(nb.y-C.y)*s);(fr.scroll&&nf.pin?host:content).appendChild(b)}
+  return host}
+// base screens live in .pdev (the device: clips the transitions to the screen, like Figma); overlays float above it
+function protoPlace(el,f,s,base){const r=proto.view.getBoundingClientRect(),V=vpOf(f),W=V.w*s,H=V.h*s;const R=f.radii||(f.r?[f.r,f.r,f.r,f.r]:null);
+  Object.assign(el.style,{left:base?'0':(r.width-W)/2+'px',top:base?'0':(r.height-H)/2+'px',width:W+'px',height:H+'px',borderRadius:R?R.map(v=>(+v||0)*s+'px').join(' '):''});el.__s=s;
+  if(base)Object.assign(proto.dev.style,{left:(r.width-W)/2+'px',top:(r.height-H)/2+'px',width:W+'px',height:H+'px',borderRadius:el.style.borderRadius})}
+function protoLayer(f,s,base){const d=document.createElement('div');d.className='pscr';d.__f=f;protoPlace(d,f,s,base);d.appendChild(protoBox(f,s));playerVideos(d);return d}
+function protoRelayout(){if(!proto||!proto.cur)return;const s=protoScale(proto.cur.f);for(const L of [proto.cur,...proto.ovs])L.s=s;protoRefresh()}
+// redraw what's on screen in place (window resized, or a variant was swapped), keeping scroll positions
+function protoRefresh(fade){for(const L of [proto.cur,...proto.ovs]){const old=L.el;const sc=[...old.querySelectorAll('.pscroll')].map(e=>[e.scrollLeft,e.scrollTop]);
+  const el=protoLayer(L.f,L.s,L===proto.cur);if(old.classList.contains('pov'))el.classList.add('pov');if(old.style.pointerEvents)el.style.pointerEvents=old.style.pointerEvents;
+  el.querySelectorAll('.pscroll').forEach((e,i)=>{if(sc[i])requestAnimationFrame(()=>{e.scrollLeft=sc[i][0];e.scrollTop=sc[i][1]})});
+  if(fade>0){old.__gone=true;old.style.pointerEvents='none';old.after(el);el.animate([{opacity:0},{opacity:1}],{duration:fade});setTimeout(()=>old.remove(),fade)}else old.replaceWith(el);L.el=el}}
+function protoAnim(nw,old,ix,back){const tr=ix&&ix.tr||'instant',dur=ix&&ix.dur!=null?+ix.dur:300;
+  if(old){old.__gone=true;old.style.pointerEvents='none'}
+  if(tr==='instant'||!(dur>0)){if(old)old.remove();return}
+  if(tr==='smart'&&nw&&old){protoSmart(nw,old,dur);setTimeout(()=>old.remove(),dur);return}
+  const box=(nw||old).parentElement===proto.dev?proto.dev:proto.view,W=box.clientWidth,H=box.clientHeight;const [dx,dy]={left:[1,0],right:[-1,0],up:[0,1],down:[0,-1]}[ix.dir||'left']||[1,0];
+  const off=(k)=>`translate(${dx*k*W}px,${dy*k*H}px)`,o={duration:dur,easing:'cubic-bezier(.3,0,.2,1)'};
+  const A=(el,kf)=>el&&el.animate(kf,o);
+  // "out" transitions move the old screen away over the new one; going back plays every transition in reverse
+  const out=tr==='moveout'||tr==='slideout';if(out&&old&&!back)old.style.zIndex=2;if(back&&!out&&old)old.style.zIndex=2;
+  if(!back){if(tr==='dissolve'||tr==='smart')A(nw,[{opacity:0},{opacity:1}]);
+    else if(tr==='moveout')A(old,[{transform:'none'},{transform:off(-1)}]);
+    else if(tr==='slideout'){A(old,[{transform:'none'},{transform:off(-1)}]);A(nw,[{transform:off(.3),opacity:.5},{transform:'none',opacity:1}])}
+    else A(nw,[{transform:off(1)},{transform:'none'}]);
+    if(tr==='push')A(old,[{transform:'none'},{transform:off(-1)}]);else if(tr==='slide')A(old,[{transform:'none',opacity:1},{transform:off(-.3),opacity:.5}])}
+  else{if(tr==='dissolve'||tr==='smart')A(old,[{opacity:1},{opacity:0}]);
+    else if(tr==='moveout'){if(nw){nw.style.zIndex=2;A(nw,[{transform:off(-1)},{transform:'none'}])}}
+    else if(tr==='slideout'){if(nw){nw.style.zIndex=2;A(nw,[{transform:off(-1)},{transform:'none'}])}A(old,[{transform:'none',opacity:1},{transform:off(.3),opacity:.5}])}
+    else A(old,[{transform:'none'},{transform:off(1)}]);
+    if(tr==='push')A(nw,[{transform:off(-1)},{transform:'none'}]);else if(tr==='slide')A(nw,[{transform:off(-.3),opacity:.5},{transform:'none',opacity:1}])}
+  if(nw)setTimeout(()=>{nw.style.zIndex=''},dur);if(old)setTimeout(()=>old.remove(),dur)}
+/* Smart animate: layers with the same name (and kind) in both frames glide from where they were to where they are;
+   the rest of the old screen fades out over the new one, new layers fade in. */
+function protoSmart(nw,old,dur){const fo=old.__f,fn=nw.__f,o={duration:dur,easing:'cubic-bezier(.3,0,.2,1)'};
+  const key=i=>i.type+'|'+layerName(i);const pool=new Map();
+  for(const i of withFrameKids([fo]))if(i!==fo&&!i.hidden){const k=key(i);if(!pool.has(k))pool.set(k,[]);pool.get(k).push(i)}
+  const elOf=(L,id)=>L.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  const wrap=el=>{const g=document.createElementNS(NS,'g');el.replaceWith(g);g.appendChild(el);g.style.transformBox='view-box';g.style.transformOrigin='0 0';return g};
+  const kids=withFrameKids([fn]).filter(i=>i!==fn&&!i.hidden);
+  for(const n of kids){const el=elOf(nw,n.id);if(!el)continue;const m=(pool.get(key(n))||[]).shift();
+    if(!m){wrap(el).animate([{opacity:0},{opacity:1}],o);continue}
+    const oe=elOf(old,m.id);if(oe)oe.style.opacity=0;
+    const a=bbox(m),b=bbox(n),fx=fn.x+(a.x-fo.x),fy=fn.y+(a.y-fo.y),kx=b.w>0?a.w/b.w:1,ky=b.h>0?a.h/b.h:1;
+    if(Math.abs(fx-b.x)<.5&&Math.abs(fy-b.y)<.5&&Math.abs(kx-1)<.002&&Math.abs(ky-1)<.002&&(m.op??1)===(n.op??1))continue;
+    wrap(el).animate([{transform:`translate(${fx-b.x*kx}px,${fy-b.y*ky}px) scale(${kx},${ky})`,opacity:(m.op??1)/((n.op??1)||1)},{transform:'translate(0px,0px) scale(1,1)',opacity:1}],o)}
+  const fe=elOf(old,fo.id);if(fe)fe.style.opacity=0;old.style.zIndex=2;old.animate([{opacity:1},{opacity:0}],o)}
+function protoShow(f,animIx,back,curIx){protoClear();for(const o of proto.ovs){o.el.remove();o.dim&&o.dim.remove()}proto.ovs=[];
+  const s=protoScale(f),old=proto.cur&&proto.cur.el,el=protoLayer(f,s,true);
+  if(back&&old)proto.dev.insertBefore(el,old);else proto.dev.appendChild(el);
+  proto.cur={f,el,s,ix:curIx};protoAnim(el,old,animIx,back);protoArm(f);protoTitle()}
+function protoTitle(){const t=proto.el.querySelector('.ptitle');const fl=startOf(proto.root);t.textContent=(fl?fl+' · ':'')+(proto.cur.f.name||'Frame');proto.el.querySelector('[data-pp=back]').disabled=!proto.hist.length&&!proto.ovs.length}
+function protoArm(f){for(const it of withFrameKids([f]).map(protoSw))for(const ix of ixsOf(it))if(ix.on==='delay'){const at=proto.cur;proto.timers.push(setTimeout(()=>{if(proto&&proto.cur===at)protoRun(ix,null,it)},Math.max(0,ix.wait??800)))}}
+// Figma variables: SET_VARIABLE and CONDITIONAL (if/else) blocks, with the usual maths and comparisons
+function protoEval(v){if(v==null||typeof v!=='object')return v;const t=v.type;
+  if(t==='VARIABLE_ALIAS'){const id=v.value&&v.value.id||v.id;return id in proto.vars?proto.vars[id]:{STRING:'',FLOAT:0,BOOLEAN:false}[v.resolvedType]}
+  if(t==='EXPRESSION'){const e=v.value||{};const A=(e.expressionArguments||[]).map(protoEval),[x,y]=A,eq=(x===y||String(x)===String(y));
+    switch(e.expressionFunction){case'ADDITION':return typeof x==='string'||typeof y==='string'?String(x??'')+String(y??''):(+x||0)+(+y||0);case'SUBTRACTION':return(+x||0)-(+y||0);
+      case'MULTIPLICATION':return(+x||0)*(+y||0);case'DIVISION':return +y?(+x||0)/+y:0;case'EQUALS':return eq;case'NOT_EQUAL':return!eq;
+      case'LESS_THAN':return +x<+y;case'LESS_THAN_OR_EQUAL':return +x<=+y;case'GREATER_THAN':return +x>+y;case'GREATER_THAN_OR_EQUAL':return +x>=+y;
+      case'AND':return A.every(Boolean);case'OR':return A.some(Boolean);case'NOT':return!x;case'NEGATE':return-(+x||0);default:return undefined}}
+  return v.value}
+function protoLogic(a,it,how){if(!a)return;
+  if(a.type==='SET_VARIABLE'){if(a.variableId)proto.vars[a.variableId]=protoEval(a.variableValue);return}
+  if(a.type==='CONDITIONAL')for(const b of a.conditionalBlocks||[])if(!b.condition||protoEval(b.condition)){for(const c of b.actions||[]){const o=figAct(c,'click',it);if(o)protoRun(o,how,it)}break}}
+function protoRun(ix,how,it){const d=ix.do||'go';
+  if(d==='logic')return protoLogic(ix.act,it,how);
+  if(d==='change'){if(!it||!byId(ix.to))return;const prev=proto.swaps.get(it.id);proto.swaps.set(it.id,ix.to);protoRefresh(ix.tr&&ix.tr!=='instant'?Math.min(+(ix.dur??300),400):0);if(how==='hover')proto.hovSwap={id:it.id,prev};return}
+  if(d==='back')return protoBack();if(d==='close')return protoCloseOverlay();
+  if(d==='url'){const u=safeUrl(ix.url);if(u!=='about:blank')window.open(u,'_blank','noopener');return}
+  if(d==='scroll'){const L=proto.ovs.length?proto.ovs[proto.ovs.length-1].el:proto.cur.el;const el=ix.to&&L.querySelector(`[data-id="${CSS.escape(ix.to)}"]`);if(el)el.scrollIntoView({behavior:ix.tr==='instant'?'auto':'smooth',block:'start',inline:'start'});return}
+  const f=ix.to&&byId(ix.to);if(!f||f.type!=='frame'){toast(ix.to?'That link goes to a frame that was deleted':'Pick a frame for this interaction first');return}
+  if(d==='swap'&&proto.ovs.length){const o=proto.ovs.pop();o.el.remove();o.dim&&o.dim.remove();return protoOpenOverlay(f,{...ix,tr:'instant'},how)}
+  if(d==='overlay'||d==='swap')return protoOpenOverlay(f,ix,how);
+  proto.hist.push({f:proto.cur.f,ix:proto.cur.ix});protoShow(f,ix,false,ix)}
+// an overlay opened by hovering has no backdrop and lets the pointer through, so leaving the trigger closes it
+function protoOpenOverlay(f,ix,how){const el=protoLayer(f,proto.cur.s);el.classList.add('pov');let dim=null;
+  if(how==='hover')el.style.pointerEvents='none';else{dim=document.createElement('div');dim.className='pdim';proto.view.appendChild(dim)}
+  proto.view.appendChild(el);proto.ovs.push({f,el,dim,ix,s:proto.cur.s});const a=ix.tr==='smart'?{...ix,tr:'dissolve'}:ix;protoAnim(el,null,a,false);
+  if(dim)dim.animate([{opacity:0},{opacity:1}],{duration:Math.max(1,+(ix.dur??300))});protoArm(f);protoTitle()}
+function protoCloseOverlay(){const o=proto.ovs.pop();if(!o)return false;const ix=o.ix&&(o.ix.tr||'instant')!=='instant'?(o.ix.tr==='smart'?{...o.ix,tr:'dissolve'}:o.ix):null;protoAnim(null,o.el,ix,true);if(!ix)o.el.remove();
+  if(o.dim){if(ix){o.dim.animate([{opacity:1},{opacity:0}],{duration:+(ix.dur??300)});setTimeout(()=>o.dim.remove(),+(ix.dur??300))}else o.dim.remove()}
+  if(proto.hov&&proto.hov.ov===o)proto.hov=null;protoTitle();return true}
+function protoBack(){if(protoCloseOverlay())return;const prev=proto.hist.pop();if(!prev)return;protoShow(prev.f,proto.cur.ix,true,prev.ix)}
+function protoRestart(){proto.hist=[];proto.vars={};proto.swaps.clear();proto.hov=null;proto.cur&&proto.cur.el.remove();proto.cur=null;for(const o of proto.ovs){o.el.remove();o.dim&&o.dim.remove()}proto.ovs=[];protoShow(proto.root,null,false,null)}
+function protoHints(){proto.hints=!proto.hints;localStorage.setItem('drift:hints',proto.hints?'1':'0');proto.el.classList.toggle('hints',proto.hints);proto.el.querySelector('[data-pp=hints]').classList.toggle('on',proto.hints)}
+function protoFull(){if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else if(proto.el.requestFullscreen)proto.el.requestFullscreen().catch(()=>{})}
+function protoFlash(){proto.el.classList.remove('flash');void proto.el.offsetWidth;proto.el.classList.add('flash');clearTimeout(protoFlash.t);protoFlash.t=setTimeout(()=>proto&&proto.el.classList.remove('flash'),700)}
+// what was hit, then the frames around it (smallest first): the first one with a matching interaction wins, like Figma
+function protoChain(L,e){const f=L.__f;const svg=e.target.closest&&e.target.closest('svg');let w;
+  if(svg&&svg.__vb&&L.contains(svg)){const r=svg.getBoundingClientRect();w={x:svg.__vb.x+(e.clientX-r.left)/svg.__s,y:svg.__vb.y+(e.clientY-r.top)/svg.__s}}
+  else{const r=L.getBoundingClientRect(),s=L.__s||1;w={x:f.x+(e.clientX-r.left)/s,y:f.y+(e.clientY-r.top)/s}}
+  const list=withFrameKids([f]),ids=new Set(list.map(i=>i.id));let it=null;
+  for(let t=e.target.closest&&e.target.closest('[data-id]');t&&L.contains(t);t=t.parentElement&&t.parentElement.closest('[data-id]'))if(ids.has(t.dataset.id)){it=byId(t.dataset.id);break}
+  const chain=it?[it]:[];const ib=it&&bbox(it);
+  for(const fr of list.filter(i=>i.type==='frame'&&i!==it&&!i.hidden&&(it?inside(ib,bbox(i))||hasAncestor(it,i.id):pointIn(w,bbox(i)))).sort((a,b)=>bbox(a).w*bbox(a).h-bbox(b).w*bbox(b).h))chain.push(fr);
+  return chain}
+const protoFind=(chain,on)=>{for(const c0 of chain){const c=protoSw(c0);const L=ixsOf(c).filter(x=>(x.on||'click')===on);if(L.length)return{it:c0,L}}return null};
+function protoTop(e){const L=e.target.closest&&e.target.closest('.pscr');return L&&!L.__gone?L:null}
+function protoClick(e){if(e.target.closest('video'))return;if(e.target.classList.contains('pdim')){protoCloseOverlay();return}
+  const L=protoTop(e);const h=L&&protoFind(protoChain(L,e),'click');if(h)h.L.forEach(ix=>protoRun(ix,null,h.it));else protoFlash()}
+function protoUnhover(){const h=proto&&proto.hov;if(!h)return;proto.hov=null;if(h.ov&&proto.ovs.includes(h.ov)){proto.ovs.splice(proto.ovs.indexOf(h.ov),1);proto.ovs.push(h.ov);protoCloseOverlay()}
+  if(h.swap){if(h.swap.prev===undefined)proto.swaps.delete(h.swap.id);else proto.swaps.set(h.swap.id,h.swap.prev);protoRefresh(120)}}
+function protoMove(e){const L=protoTop(e);const chain=L?protoChain(L,e):[];
+  if(proto.hov&&!chain.includes(proto.hov.it))protoUnhover();
+  const hv=protoFind(chain,'hover');if(hv&&!proto.hov){const n=proto.ovs.length;proto.hovSwap=null;hv.L.forEach(ix=>protoRun(ix,'hover',hv.it));proto.hov={it:hv.it,ov:proto.ovs.length>n?proto.ovs[proto.ovs.length-1]:null,swap:proto.hovSwap};if(!proto.hov.ov&&!proto.hov.swap)proto.hov=null}
+  const h=protoFind(chain,'enter');const id=h?h.it.id:null;if(id===proto.hover)return;proto.hover=id;if(h)h.L.forEach(ix=>protoRun(ix,null,h.it))}
+function protoKey(e){const k=e.key;if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+  if(k==='Escape'){e.preventDefault();if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else protoStop()}
+  else if(k==='ArrowLeft'||k==='Backspace'){e.preventDefault();protoBack()}
+  else if(k==='r'||k==='R'){if(!e.metaKey&&!e.ctrlKey){e.preventDefault();protoRestart()}}
+  else if(k==='h'||k==='H'){e.preventDefault();protoHints()}
+  else if(k==='f'||k==='F'){e.preventDefault();protoFull()}}
+$('#protoBtn').onclick=()=>protoPlay();
 
 /* ---------- misc ---------- */
 $('#undoBtn').onclick=undo;$('#redoBtn').onclick=redo;

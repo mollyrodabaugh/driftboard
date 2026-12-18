@@ -38,7 +38,8 @@ button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8
 .txt.plain{justify-content:flex-start;text-align:left;padding:0;overflow:visible}
 .txt.inset{padding:0}
 .txt.sticky{justify-content:flex-start;text-align:left;padding:14px}
-.only-dp,.only-present,.only-present-b{display:none!important}
+.only-dp,.only-present,.only-present-b,.only-design{display:none!important}
+body.mode-design .only-design{display:inline-flex!important}
 body.mode-design .only-dp,body.mode-present .only-dp,body.mode-present .only-present{display:inline-flex!important}
 body.mode-present .only-present-b{display:flex!important}
 body.mode-present .sep.only-present{display:block!important}
@@ -143,7 +144,7 @@ body.right-open{--rightW:calc(var(--sideW) + 12px)}
 .k-jam{background:var(--jam)}.k-design{background:var(--design)}.k-present{background:var(--present)}
 .only-file{display:none!important}
 body.has-file .only-file{display:inline-flex!important}
-body.home .only-dp,body.home .only-present{display:none!important}
+body.home .only-dp,body.home .only-present,body.home .only-design{display:none!important}
 body.home #tools,body.home #zoom,body.home #props,body.home .side,body.home #stage{display:none!important}
 #tabs,#top,#topRight{display:none!important}
 
@@ -263,5 +264,37 @@ body:not(.native) .only-native{display:none!important}
 .vwrap:not(.playing) .vbar,.vwrap.sel .vbar,#world [data-id]:hover .vbar{opacity:1}
 .vwrap:not(.playing) .vbar :is(button,.vtrack),.vwrap.sel .vbar :is(button,.vtrack),#world [data-id]:hover .vbar :is(button,.vtrack){pointer-events:auto}
 .vwrap video:fullscreen{object-fit:contain}
+
+/* prototyping */
+.ptabs{display:flex;gap:2px;padding:8px 10px 4px;border-bottom:1px solid var(--line)}
+.ptabs button{flex:1;height:30px;font-size:13px;font-weight:600;color:var(--muted)}
+.ptabs button.on{color:var(--ink);background:#f0ede7}
+.pix{margin:4px 8px 8px;padding:4px 0;background:#faf9f6;border:1px solid var(--line);border-radius:10px}
+.pix .row{padding:3px 8px}
+.pix .row>button{min-width:28px;height:28px;padding:0}
+.pdirs{display:flex;gap:2px;flex:1}
+.pdirs button{flex:1;min-width:0;height:32px;padding:0}
+.pflow{gap:8px}
+.pflow button{min-width:30px;height:30px;padding:0;color:var(--accent)}
+.pflow .pname{font-weight:600}
+.pflow .pmuted{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#proto{position:fixed;inset:0;z-index:120;background:#1e1e1e;display:flex;flex-direction:column;color:#eee;font-size:13px}
+#proto .pbar{display:flex;align-items:center;gap:6px;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;background:#2a2a2a}
+#proto .ptitle{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#proto .pbar button{color:#eee;height:32px;padding:0 12px;font-size:13px;border-radius:8px}
+#proto .pbar button:hover{background:rgba(255,255,255,.12)}
+#proto .pbar button.on{background:#3b6df0;color:#fff}
+#proto .pbar button:disabled{opacity:.35}
+#proto .pview{position:relative;flex:1;overflow:hidden}
+#proto .pdev{position:absolute;overflow:hidden;box-shadow:0 6px 30px rgba(0,0,0,.4)}
+#proto .pscr{position:absolute;overflow:hidden;will-change:transform}
+#proto .pscr svg{display:block}
+#proto .pov{box-shadow:0 10px 40px rgba(0,0,0,.45)}
+#proto .pdim{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+#proto .phot{fill:rgba(59,109,240,.18);stroke:rgba(59,109,240,.85);stroke-width:2;vector-effect:non-scaling-stroke;opacity:0;transition:opacity .25s}
+#proto .pbox{position:relative;overflow:hidden}
+#proto .pscroll{scrollbar-width:thin;overscroll-behavior:contain}
+#proto .ppin{pointer-events:none}#proto .ppin [data-id]{pointer-events:auto}
+#proto.hints .phot,#proto.flash .phot{opacity:1}
 /* dropping files or web images onto a board (1.16) */
 body.dropping #stage{outline:3px dashed #3b6df0;outline-offset:-6px}
