@@ -77,7 +77,7 @@ const VIDEO_RE=/\.(mp4|m4v|webm|mov|ogv|mkv)$/i;
 const knownAssets=new Set(),assetURL=new Map(),assetLoads=new Map(),urlToAsset=new Map();let noAssets=false;
 const isAsset=v=>typeof v==='string'&&ASSET_RE.test(v);
 function loadAsset(n){if(assetURL.has(n))return Promise.resolve(assetURL.get(n));if(!assetLoads.has(n))assetLoads.set(n,DB.get('asset:'+n).then(b=>{if(!b)return'';const u=URL.createObjectURL(b);assetURL.set(n,u);urlToAsset.set(u,n);assetsArrived();return u}).catch(()=>''));return assetLoads.get(n)}
-let arriveT=0;function assetsArrived(){if(arriveT)return;arriveT=setTimeout(()=>{arriveT=0;if(file&&S.active!=='home')render();if($('#player').classList.contains('show'))showPlay(0)},30)}
+let arriveT=0;function assetsArrived(){if(arriveT)return;arriveT=setTimeout(()=>{arriveT=0;if(file&&S.active!=='home'){render();refreshSlideThumbs()}if($('#player').classList.contains('show'))showPlay(0)},30)}
 /* Far-zoom previews. Each raster image gets two small copies, made once off the main thread and kept in IndexedDB:
    'mini:<name>' (≤192px) for images a few dozen px on screen, 'thumb:<name>' (≤1024px) for mid sizes.
    Up close, in the player and in exports the original file is used. Previews never replace the original. */
@@ -125,7 +125,9 @@ function prefetchPreviews(f){clearTimeout(prefetchT);prefetchT=setTimeout(async(
   for(const n of ns)ensurePreview(n,false)},1500)}
 // the href to draw for a src ('' while an asset is still loading or is missing). px = drawn size on screen, 0 = full quality
 let thumbImgs=null;// asset name → data: URL of its mini preview, while a Home card is being drawn
-function srcOf(v,px){if(!v)return'';if(!isAsset(v))return v;if(noAssets)return thumbImgs&&thumbImgs.get(v.slice(7))||'';const n=v.slice(7);
+let missSrc=0;
+function srcOf(v,px){const u=srcOf0(v,px);if(!u&&v)missSrc++;return u}
+function srcOf0(v,px){if(!v)return'';if(!isAsset(v))return v;if(noAssets)return thumbImgs&&thumbImgs.get(v.slice(7))||'';const n=v.slice(7);
   const m=prevURL.mini.get(n),t=prevURL.thumb.get(n),o=assetURL.get(n);
   if(px&&px<THUMB_AT&&!/\.(svg|gif)$/.test(n)){
     const tier=px<MINI_AT?'mini':'thumb';if((tier==='mini'?m:t)===undefined)ensurePreview(n,true,tier);
@@ -137,7 +139,7 @@ async function sha1Hex(buf){const d=await crypto.subtle.digest('SHA-1',buf);retu
 async function storeAsset(blob,nameHint){const base=(nameHint||'').split('/').pop().toLowerCase();const hx=base.split('.').pop();
   let ext=EXT_TYPE[hx]?hx:TYPE_EXT[blob.type]||'bin';if(ext==='jpeg')ext='jpg';
   const name=/^[0-9a-f]{40}\.[a-z0-9]+$/.test(base)?base:(await sha1Hex(await blob.arrayBuffer()))+'.'+ext;
-  if(!knownAssets.has(name)){const type=EXT_TYPE[ext]||blob.type||'application/octet-stream';if(blob.type!==type)blob=new Blob([blob],{type});await DB.batch([['asset:'+name,blob]]);knownAssets.add(name)}
+  if(!knownAssets.has(name)){const type=EXT_TYPE[ext]||blob.type||'application/octet-stream';if(blob.type!==type)blob=new Blob([blob],{type});await DB.batch([['asset:'+name,blob]]);knownAssets.add(name)}freshAssets.add(name);
   return'assets/'+name}
 async function dataToAsset(v){return storeAsset(await (await fetch(v)).blob())}
 function itemLists(f){return f.slides?f.slides.map(s=>s.items):[f.items||[],...(f.pages||[]).filter((p,i)=>i!==(f.page||0)&&Array.isArray(p.items)).map(p=>p.items)]}
@@ -160,10 +162,30 @@ function blobToDataURL(b){return new Promise((res,rej)=>{const r=new FileReader(
 async function ensureAssets(f){const ns=new Set();imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))});await Promise.all([...ns].map(loadAsset))}
 // swap object URLs in exported markup for data: URLs so the export stands alone
 async function inlineAssets(str){const urls=[...new Set(str.match(/blob:[^"'\s)<>]+/g)||[])];for(const u of urls){const n=urlToAsset.get(u);if(!n)continue;const b=await DB.get('asset:'+n);if(b)str=str.split(u).join(await blobToDataURL(b))}return str}
-async function gcAssets(){if(lazyFiles.size)return;// never while some board's content isn't read: its images would look unused
-  const used=new Set();for(const f of S.files)imageRefs(f,(it,k)=>{if(isAsset(it[k]))used.add(it[k].slice(7))});
-  const keys=await DB.keys('asset:');keys.forEach(k=>knownAssets.add(k.slice(6)));const dead=keys.filter(k=>!used.has(k.slice(6)));
-  const deadT=[...(await DB.keys('thumb:')).filter(k=>!used.has(k.slice(6))),...(await DB.keys('mini:')).filter(k=>!used.has(k.slice(5)))];if(dead.length||deadT.length){await DB.batch([],[...dead,...deadT]);dead.forEach(k=>knownAssets.delete(k.slice(6)))}}
+/* Asset upkeep: drop stored images that no board uses any more. Each board's save also writes a small 'refs:<id>' record
+   (the images and fonts it uses, and whether it still holds embedded data: images), so this check reads those small records
+   instead of every board's content. A board without one (saved by an older version) is read once, on its own, to make it. */
+const freshAssets=new Set();let upkeepP=null,boardFonts=new Set();
+function refsOf(f){const a=new Set();let d=false;imageRefs(f,(it,k)=>{const v=it[k];if(isAsset(v))a.add(v.slice(7));else if(typeof v==='string'&&v.startsWith('data:'))d=true});
+  const fo=new Set();for(const list of itemLists(f))for(const i of list){const add=t=>{if(t&&t.font)fo.add(t.font)};add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}
+  return{a:[...a],d,fo:[...fo]}}
+function gcAssets(){if(!upkeepP)upkeepP=assetUpkeep().catch(e=>console.warn('asset upkeep',e)).finally(()=>{upkeepP=null});return upkeepP}
+async function assetUpkeep(){freshAssets.clear();const used=new Set(),fonts=new Set();let ok=true;
+  const files=[...S.files];const recs=await DB.getMany(files.map(f=>'refs:'+f.id));
+  for(let i=0;i<files.length;i++){const f=files[i];if(!S.files.includes(f))continue;let r=recs[i];
+    if(!lazyFiles.has(f)){r=refsOf(f)}
+    else if(!r){const c=await loadBody(f.id,true).catch(e=>{console.warn('board',f.name,e);return null});if(!c){ok=false;continue}
+      r=refsOf(c);if(lazyFiles.has(f))await DB.batch([['refs:'+f.id,r]]).catch(()=>{});await new Promise(res=>setTimeout(res,30))}
+    if(r.d){// embedded data: images (older boards): move them into the asset store
+      bodyHold++;try{await ensureBody(f);const x=await internalize(f,null);if(x.changed){dirtyIds.add(f.id);await persist();thumbCache.clear()}r=refsOf(f)}finally{bodyHold--}}
+    r.a.forEach(n=>used.add(n));(r.fo||[]).forEach(n=>fonts.add(n))}
+  boardFonts=fonts;if(!ok)return;
+  // boards edited while this ran, and images that undo/redo could bring back, count as used too
+  for(const f of S.files)if(!lazyFiles.has(f))refsOf(f).a.forEach(n=>used.add(n));
+  for(const h of histMap.values())for(const sn of [...h.h,...h.f]){const L=typeof sn==='string'?JSON.parse(sn):sn.items;imageRefs({items:L},(it,k)=>{if(isAsset(it[k]))used.add(it[k].slice(7))})}
+  const keys=await DB.keys('asset:');keys.forEach(k=>knownAssets.add(k.slice(6)));const keep=n=>used.has(n)||freshAssets.has(n);const dead=keys.filter(k=>!keep(k.slice(6)));
+  const deadT=[...(await DB.keys('thumb:')).filter(k=>!keep(k.slice(6))),...(await DB.keys('mini:')).filter(k=>!keep(k.slice(5)))];
+  if(dead.length||deadT.length){await DB.batch([],[...dead,...deadT]);dead.forEach(k=>knownAssets.delete(k.slice(6)))}}
 /* --- zip (backups with an assets/ folder) --- */
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 function crc32(u8){let c=~0;for(let i=0;i<u8.length;i++)c=CRC_T[(c^u8[i])&255]^(c>>>8);return(~c)>>>0}
@@ -216,7 +238,7 @@ function saveView(){if(!file||S.active==='home')return;file.view={...view};clear
 const PART=1000,PART_MIN=3000;const savedParts=new Map();
 const partKey=(id,i)=>'items:'+id+':'+String(i).padStart(5,'0');
 const partsFrom=(id,i)=>IDBKeyRange.bound(partKey(id,i),'items:'+id+':￿');
-function bodyPuts(f,puts,dels,done){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];const L=f.items;
+function bodyPuts(f,puts,dels,done){const c={};for(const k in f)if(!META_KEYS.includes(k))c[k]=f[k];const L=f.items;puts.push(['refs:'+f.id,refsOf(f)]);
   if(!Array.isArray(L)||L.length<PART_MIN){puts.push(['file:'+f.id,c]);dels.push(partsFrom(f.id,0));done.push(()=>savedParts.delete(f.id));return}
   delete c.items;const n=Math.ceil(L.length/PART);c.itemParts=n;const old=savedParts.get(f.id)||[],now=[];
   for(let i=0;i<n;i++){const part=L.slice(i*PART,(i+1)*PART),o=old[i];
@@ -224,25 +246,38 @@ function bodyPuts(f,puts,dels,done){const c={};for(const k in f)if(!META_KEYS.in
     puts.push([partKey(f.id,i),part]);now.push(part.map(cpItem))}
   dels.push(partsFrom(f.id,n));puts.push(['file:'+f.id,c]);done.push(()=>savedParts.set(f.id,now))}
 function persist(){S.mode=mode;
-  const meta={v:3,pruned151:S.pruned151,folders:S.folders,open:S.open,active:S.active,grid:S.grid,rulers:S.rulers,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);return m})};
+  const meta={v:3,pruned151:S.pruned151,folders:S.folders,open:S.open,active:S.active,grid:S.grid,rulers:S.rulers,last:S.last,mode:S.mode,files:S.files.map(f=>{const m={};META_KEYS.forEach(k=>m[k]=f[k]);if(f.importHash)m.importHash=f.importHash;return m})};
   const puts=[['meta',meta]];const ids=new Set(),dels=[],done=[],wrote=[];
   for(const f of S.files){ids.add(f.id);if(lazyFiles.has(f))continue;if(!savedIds.has(f.id)||dirtyIds.has(f.id)){bodyPuts(f,puts,dels,done);wrote.push(f.id)}}
-  const gone=[...savedIds].filter(id=>!ids.has(id));for(const id of gone)dels.push('file:'+id,'bthumb:'+id,partsFrom(id,0));
-  dirtyIds.clear();
-  return DB.batch(puts,dels).then(()=>{wrote.forEach(id=>savedIds.add(id));done.forEach(fn=>fn());gone.forEach(id=>{savedIds.delete(id);savedParts.delete(id)})}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
+  const gone=[...savedIds].filter(id=>!ids.has(id));for(const id of gone)dels.push('file:'+id,'bthumb:'+id,'refs:'+id,partsFrom(id,0));
+  dirtyIds.clear();persisting++;
+  return DB.batch(puts,dels).finally(()=>{persisting--}).then(()=>{wrote.forEach(id=>savedIds.add(id));done.forEach(fn=>fn());gone.forEach(id=>{savedIds.delete(id);savedParts.delete(id)})}).catch(e=>{wrote.forEach(id=>dirtyIds.add(id));toast('Could not save: '+e.message)})}
 // a board's stored content (its parts put back together), or null
-async function loadBody(id){const c=await DB.get('file:'+id);if(!c)return null;
+async function loadBody(id,peek){const c=await DB.get('file:'+id);if(!c)return null;
   if(c.itemParts){const ks=[];for(let i=0;i<c.itemParts;i++)ks.push(partKey(id,i));const parts=await DB.getMany(ks);
     if(parts.some(x=>!Array.isArray(x)))throw new Error('part of this board is missing from storage');
-    c.items=[].concat(...parts);savedParts.set(id,parts.map(x=>x.map(cpItem)));delete c.itemParts}
+    c.items=[].concat(...parts);if(!peek)savedParts.set(id,parts.map(x=>x.map(cpItem)));delete c.itemParts}
   return c}
 /* Start-up reads only the board list and the board that was open. Other boards' content loads in the background right
    after, one at a time, or at once when something needs it (opening, its Home card, export, import). */
 const lazyFiles=new Set(),bodyLoads=new Map();let allBodiesP=null;
 function ensureBody(f){if(!lazyFiles.has(f))return Promise.resolve(f);let p=bodyLoads.get(f);
-  if(!p){p=loadBody(f.id).then(c=>{if(c){for(const k in c)if(!META_KEYS.includes(k))f[k]=c[k]}else if(f.kind==='present')f.slides=[newSlide()];else f.items=[];lazyFiles.delete(f);bodyLoads.delete(f);normalizeFile(f);return f},e=>{bodyLoads.delete(f);throw e});bodyLoads.set(f,p)}
+  if(!p){p=loadBody(f.id).then(c=>{if(c){for(const k in c)if(!META_KEYS.includes(k))f[k]=c[k]}else if(f.kind==='present')f.slides=[newSlide()];else f.items=[];lazyFiles.delete(f);bodyLoads.delete(f);normalizeFile(f);bodyUsed.set(f,Date.now());releaseLater();return f},e=>{bodyLoads.delete(f);throw e});bodyLoads.set(f,p)}
   return p}
 function allBodies(){if(!lazyFiles.size)return Promise.resolve();if(!allBodiesP)allBodiesP=(async()=>{for(const f of [...lazyFiles]){try{await ensureBody(f)}catch(e){console.warn('board',f.name,e)}await new Promise(r=>setTimeout(r,0))}allBodiesP=null;if(lazyFiles.size)throw new Error('Some boards could not be read from storage')})();return allBodiesP}
+/* Boards that aren't open in a tab are let go from memory a minute after they were last needed (a Home card, an export,
+   an import), and read back from storage when needed again. Only saved, unchanged boards are let go. */
+const RELEASE_MS=60000;const bodyUsed=new WeakMap();let bodyHold=0,persisting=0,releaseT=0;
+function releaseLater(){clearTimeout(releaseT);releaseT=setTimeout(releaseBodies,RELEASE_MS)}
+function releaseBodies(){releaseT=0;if(bodyHold||persisting||allBodiesP||upkeepP||bodyLoads.size){releaseLater();return}
+  let later=false,gone=0;
+  for(const f of S.files){if(!canRelease(f))continue;if(Date.now()-(bodyUsed.get(f)||0)<RELEASE_MS){later=true;continue}dropBody(f);gone++}
+  if(gone)snapIdx=new Map();if(later)releaseLater()}
+function canRelease(f){return!lazyFiles.has(f)&&!S.open.includes(f.id)&&S.active!==f.id&&!(f===file&&S.active!=='home')&&!dirtyIds.has(f.id)&&savedIds.has(f.id)&&!bodyLoads.has(f)}
+function dropBody(f){if(f.slides)f.slides.forEach(sl=>histMap.delete(sl.id));for(const k of [...histMap.keys()])if(k===f.id||k.startsWith(f.id+':p'))histMap.delete(k);
+  unstash(f);for(const k of Object.keys(f))if(!META_KEYS.includes(k)&&k!=='importHash')delete f[k];savedParts.delete(f.id);lazyFiles.add(f);
+  if(f===file){// the last board shown before Home: clear what the canvas still held of it
+    ctx=null;drawn=null;for(const v of wNodes.values())v.el.remove();wNodes.clear();instCache.clear();sel.clear()}}
 async function loadState(){const meta=await DB.get('meta');
   if(meta&&meta.files){const files=[];const first=meta.active&&meta.active!=='home'?meta.active:null;
     for(const m of meta.files){if(m.view===undefined)delete m.view;const f={...m};files.push(f);savedIds.add(m.id);if(m.id!==first)lazyFiles.add(f)}
@@ -542,7 +577,7 @@ function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))ret
   let done;fontSheet.set(f,new Promise(r=>done=r));
   const fam=encodeURIComponent(f).replace(/%20/g,'+');
   const add=(urls)=>{const u=urls.shift();if(!u)return done(null);const l=document.createElement('link');l.rel='stylesheet';l.href=u;l.onerror=()=>{l.remove();add(urls)};
-    l.onload=()=>{done(u);document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()})};document.head.appendChild(l)};
+    l.onload=()=>{done(u);document.fonts&&document.fonts.ready.then(()=>{refitTexts();render();refreshSlideThumbs(true)})};document.head.appendChild(l)};
   const go=async()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return done(null);let full=null;try{full=gfUrl(f,await gfAxes(f))}catch(e){}
     add([full,`https://fonts.googleapis.com/css2?family=${fam}:ital,wght@0,100..900;1,100..900&display=swap`,`https://fonts.googleapis.com/css2?family=${fam}&display=swap`].filter(Boolean))};
   setTimeout(go,0)}
@@ -550,7 +585,7 @@ function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))ret
 function axesCSS(a){if(!a||typeof a!=='object')return'';const p=Object.entries(a).filter(([k,v])=>/^[A-Za-z]{4}$/.test(k)&&isFinite(+v)).map(([k,v])=>`'${k}' ${+v}`);return p.length?`font-variation-settings:${p.join(',')};`:''}
 async function loadLocalFonts(){if(localFonts)return localFonts;localFonts=new Set();try{if(window.queryLocalFonts){const fs=await queryLocalFonts();fs.forEach(x=>localFonts.add(x.family))}}catch(e){}localFonts.list=[...localFonts].sort((a,b)=>a.localeCompare(b));localFonts.lower=new Set(localFonts.list.map(x=>x.toLowerCase()));localFonts.has=x=>localFonts.lower.has(String(x).toLowerCase());return localFonts}
 function refitTexts(){if(!ctx)return;let ch=false;for(const i of ctx.items)if(i.type==='text'&&i.font&&(!i.autosize||i.autosize==='height')){const h=i.h;fitText(i);if(i.h!==h)ch=true}if(ch)render()}
-function usedFonts(){const set=new Set();const add=t=>{if(t&&t.font&&!FONTS[t.font])set.add(t.font)};for(const f of S.files)for(const list of itemLists(f))for(const i of list){add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set].sort((a,b)=>a.localeCompare(b))}
+function usedFonts(){const set=new Set([...boardFonts].filter(n=>!FONTS[n]));const add=t=>{if(t&&t.font&&!FONTS[t.font])set.add(t.font)};for(const f of S.files)for(const list of itemLists(f))for(const i of list){add(i);(i.runs||[]).forEach(add);if(i.cells)i.cells.forEach(r=>r.forEach(c=>{add(c);(c.runs||[]).forEach(add)}))}return[...set].sort((a,b)=>a.localeCompare(b))}
 const WEIGHTS=[[100,'Thin'],[200,'Extra light'],[300,'Light'],[400,'Regular'],[500,'Medium'],[600,'Semibold'],[700,'Bold'],[800,'Extra bold'],[900,'Black']];
 // font picker popup: In your boards / On this computer / Web fonts, with search
 async function fontPicker(anchor,cur,done){await loadLocalFonts();let pk=$('#fontPick');if(pk)pk.remove();pk=document.createElement('div');pk.id='fontPick';document.body.appendChild(pk);
@@ -787,6 +822,16 @@ function covered(){if(!drawn||drawn.ctx!==ctx)return false;if(!drawn.r)return tr
 function nearView(it,r){let b;try{b=bbox(it)}catch(e){return true}if(!b||!isFinite(b.x+b.y+b.w+b.h))return true;
   const p=Math.max(b.w,b.h)*(it.text!=null||it.runs||it.type==='connector'||it.type==='table'?1:.5)+60;return b.x-p<r.x2&&b.x+b.w+p>r.x&&b.y-p<r.y2&&b.y+b.h+p>r.y}
 const wNodes=new Map();
+/* Switching tabs keeps what was drawn: the board you leave keeps its canvas nodes (for the last few boards), and coming
+   back puts them back as they were instead of drawing every item again. */
+const sceneStash=new Map();let sceneFast=null;const STASH_MAX=4;
+function stashScene(){if(!ctx||!file||!drawn||drawn.ctx!==ctx||!wNodes.size||sceneDirty)return;const frag=document.createDocumentFragment();
+  for(const n of [...world.childNodes])if(n.__dk)frag.appendChild(n);else n.remove();
+  sceneStash.delete(ctx);sceneStash.set(ctx,{frag,nodes:[...wNodes],drawn,items:ctx.items,upd:file.updated,file});wNodes.clear();drawn=null;
+  while(sceneStash.size>STASH_MAX)sceneStash.delete(sceneStash.keys().next().value)}
+function restoreScene(){const st=sceneStash.get(ctx);if(!st)return;sceneStash.delete(ctx);if(st.items!==ctx.items||st.upd!==file.updated||st.file!==file)return;
+  for(const v of wNodes.values())v.el.remove();wNodes.clear();for(const [k,v] of st.nodes)wNodes.set(k,v);world.prepend(st.frag);drawn=st.drawn;sceneFast=ctx}
+function unstash(f){for(const [k,st] of [...sceneStash])if(st.file===f)sceneStash.delete(k)}
 function patchWorld(entries){const keep=new Set();for(const e of entries)keep.add(e[0]);
   for(const [k,v] of wNodes)if(!keep.has(k)){v.el.remove();wNodes.delete(k)}
   for(const n of [...world.childNodes])if(!n.__dk)n.remove();
@@ -815,7 +860,8 @@ function draw(){
   grid.style.opacity=(mode!=='jam'||view.z<.35||S.grid===false)?0:1;$('#gridBtn').classList.toggle('on',S.grid!==false)
   let pre='';
   if(mode==='present')pre=`<rect x="0" y="0" width="${SLIDE.w}" height="${SLIDE.h}" fill="${ctx.bg||'#fff'}" filter="url(#sh2)"/><clipPath id="slideClip"><rect width="${SLIDE.w}" height="${SLIDE.h}"/></clipPath>`;
-  lodZ=view.z;liveDraw=true;try{const sc=sceneEntries(pre);patchWorld(sc.out);drawn={ctx,z:view.z,r:sc.r}}finally{lodZ=0;liveDraw=false}
+  const fast=sceneFast===ctx&&covered()&&drawn.z===view.z;sceneFast=null;
+  if(!fast){lodZ=view.z;liveDraw=true;try{const sc=sceneEntries(pre);patchWorld(sc.out);drawn={ctx,z:view.z,r:sc.r}}finally{lodZ=0;liveDraw=false}}
   mountVideos();
   drawLabels();drawOverlay();
   $('#zoomPct').textContent=zoomLabel();
@@ -1341,14 +1387,26 @@ function layersHTML(){
   return h+'</div>'}
 // only the current slide can change while it is open, so only its thumbnail is redrawn
 let slidesPanelOf=null;
-const slideThumbInner=s=>`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`;
+/* Slide thumbnails are drawn at their small on-screen size (images use their small previews, never the full originals),
+   only once they scroll into view, and again when a preview they were waiting for arrives. */
+
+function slideThumbZ(){const el=$('#left .slide svg');const w=el&&el.clientWidth||200;return w/SLIDE.w}
+function slideThumbInner(s){const o=lodZ;lodZ=slideThumbZ();try{return`<rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${s.bg||'#fff'}"/>${sceneSVG(s.items)}`}finally{lodZ=o}}
+function fillSlideThumb(svg,s){missSrc=0;const h=slideThumbInner(s);if(svg.__h!==h){svg.innerHTML=h;svg.__h=h}if(missSrc)svg.dataset.miss='1';else delete svg.dataset.miss;delete svg.dataset.lazy}
+let slideIO=null;
+function watchSlideThumbs(L){if(!('IntersectionObserver' in window)){L.querySelectorAll('svg[data-lazy]').forEach(svg=>{const s=slideOfThumb(svg);if(s)fillSlideThumb(svg,s)});return}
+  if(!slideIO)slideIO=new IntersectionObserver(es=>{for(const e of es){if(!e.isIntersecting)continue;const svg=e.target;slideIO.unobserve(svg);const s=slideOfThumb(svg);if(s)fillSlideThumb(svg,s)}},{root:$('#left'),rootMargin:'600px 0px'});
+  slideIO.disconnect();L.querySelectorAll('svg[data-lazy]').forEach(svg=>slideIO.observe(svg))}
+function slideOfThumb(svg){if(mode!=='present'||!file||!file.slides)return null;const el=svg.closest('[data-sid]');return el&&file.slides.find(s=>s.id===el.dataset.sid)}
+// a preview arrived: redraw the thumbnails that were still missing a picture
+function refreshSlideThumbs(all){if(mode!=='present'||!file||S.active==='home')return;$('#left').querySelectorAll(all?'.slide svg:not([data-lazy])':'svg[data-miss]').forEach(svg=>{const s=slideOfThumb(svg);if(s)fillSlideThumb(svg,s)})}
 function updateSlidesPanel(){const L=$('#left');const els=[...L.querySelectorAll('[data-slide]')];
-  if(slidesPanelOf!==file||els.length!==file.slides.length||els.some((el,i)=>el.dataset.sid!==file.slides[i].id)){L.innerHTML=slidesHTML();slidesPanelOf=file;return}
+  if(slidesPanelOf!==file||els.length!==file.slides.length||els.some((el,i)=>el.dataset.sid!==file.slides[i].id)){L.innerHTML=slidesHTML();slidesPanelOf=file;watchSlideThumbs(L);return}
   els.forEach((el,i)=>el.classList.toggle('on',i===file.cur));const s=file.slides[file.cur];const svg=els[file.cur]&&els[file.cur].querySelector('svg');
-  if(svg){const h=slideThumbInner(s);if(svg.__h!==h){svg.innerHTML=h;svg.__h=h}}}
+  if(svg)fillSlideThumb(svg,s)}
 function slidesHTML(){
   let h=`<div class="sec"><h5>Slides <span><button data-sact="add" title="New slide"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></span></h5>`;
-  file.slides.forEach((s,i)=>{h+=`<div class="slide ${i===file.cur?'on':''}" data-slide="${i}" data-sid="${esc(s.id)}"><span class="n">${i+1}</span><svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}">${slideThumbInner(s)}</svg></div>`});
+  file.slides.forEach((s,i)=>{h+=`<div class="slide ${i===file.cur?'on':''}" data-slide="${i}" data-sid="${esc(s.id)}"><span class="n">${i+1}</span><svg viewBox="0 0 ${SLIDE.w} ${SLIDE.h}" data-lazy="1"><rect width="${SLIDE.w}" height="${SLIDE.h}" fill="${esc(s.bg||'#fff')}"/></svg></div>`});
   h+=`</div><div class="btnrow"><button data-sact="up" title="Move slide up">↑</button><button data-sact="down" title="Move slide down">↓</button><button data-sact="dup" title="Duplicate slide">Duplicate</button><button data-sact="del" title="Delete slide">Delete</button></div>`;
   return h}
 $('#left').addEventListener('click',e=>{{const pa=e.target.closest('[data-pageadd]');if(pa){addPage();return}const pe=e.target.closest('[data-page]');if(pe){gotoPage(+pe.dataset.page);return}}
@@ -1358,7 +1416,8 @@ $('#left').addEventListener('click',e=>{{const pa=e.target.closest('[data-pagead
   const a=e.target.closest('[data-sact]');if(a)slideAct(a.dataset.sact);
 });
 $('#left').addEventListener('dblclick',e=>{{const pe=e.target.closest('[data-page]');if(pe){if(!file.pages){file.pages=[{id:'pg0',name:'Page 1'}];file.page=0}renamePage(+pe.dataset.page);return}}const l=e.target.closest('[data-layer]');if(l){const it=byId(l.dataset.layer);ask('Layer name',layerName(it)).then(n=>{if(n!=null){snapshot();it.name=n.trim()||undefined;save();render()}})}});
-function gotoSlide(i){endEdit();file.cur=Math.max(0,Math.min(file.slides.length-1,i));ctx=file.slides[file.cur];sel.clear();updUndo();save();render()}
+// changing slide isn't an edit: it saves which slide is open without marking the deck as changed (that redrew its Home card)
+function gotoSlide(i){endEdit();file.cur=Math.max(0,Math.min(file.slides.length-1,i));ctx=file.slides[file.cur];sel.clear();updUndo();dirtyIds.add(file.id);saveView();render()}
 function slideAct(a){const i=file.cur,L=file.slides;
   if(a==='add'){L.splice(i+1,0,{...newSlide(),bg:L[i]?.bg||'#fff'});gotoSlide(i+1)}
   if(a==='dup'){const c=clone(L[i]);c.id=uid();const map={};c.items.forEach(it=>{const n=uid();map[it.id]=n;it.id=n});c.items.forEach(it=>{if(it.type==='connector')for(const k of['from','to'])if(it[k].id)it[k].id=map[it[k].id]});L.splice(i+1,0,c);gotoSlide(i+1)}
@@ -2192,7 +2251,7 @@ function moveFiles(ids){const fs=ids.map(id=>S.files.find(f=>f.id===id)).filter(
 function selCtx(anchor){const n=homeSel.size;ctxMenu(anchor,[{label:`Move ${n} boards to folder…`,fn:()=>moveFiles([...homeSel])},{label:`Download ${n} boards`,fn:()=>{const fs=selFiles();exportBundle('driftboard-'+fs.length+'-boards',{driftboard:3,files:fs},fs)}},{label:'Clear selection',fn:()=>{homeSel.clear();renderHome()}},{label:`Delete ${n} boards`,danger:true,fn:()=>deleteFiles([...homeSel])}])}
 function setBodyMode(){pauseVideos();document.body.className=(S.active==='home'?'home ':'has-file ')+'mode-'+mode+(window.driftNative?' native':'');applySides()}
 function openFile(id){{const f0=S.files.find(x=>x.id===id);if(f0&&lazyFiles.has(f0)){ensureBody(f0).then(()=>openFile(id),e=>toast('Could not open “'+f0.name+'”: '+e.message));return}}
-  endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;file=f;normalizeFile(f);
+  endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};const f=S.files.find(x=>x.id===id);if(!f)return;if(f!==file||S.active==='home')stashScene();file=f;normalizeFile(f);
   if(!S.open.includes(id))S.open.push(id);S.active=id;
   mode=file.kind;setBodyMode();buildTools();
   if(mode==='present'){file.cur=Math.min(file.cur||0,file.slides.length-1)}
@@ -2200,10 +2259,11 @@ function openFile(id){{const f0=S.files.find(x=>x.id===id);if(f0&&lazyFiles.has(
   sel.clear();updUndo();lastLeftKey=lastRightKey='';
   document.title=file.name+' · Driftboard';
   if(file.view)view={...file.view};else{view={x:innerWidth/2,y:innerHeight/2,z:1};requestAnimationFrame(fit)}
+  restoreScene();
   // opening only touches the small 'meta' record: re-saving a big board here took seconds and made its Home card redraw
   renderTabs();applyLayouts();persist();render();prefetchPreviews(file)}
-function goHome(){endEdit();stopZoom();if(file&&S.active!=='home')file.view={...view};S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
-function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;if(S.active===id&&file){file.view={...view}}S.open.splice(i,1);
+function goHome(){endEdit();stopZoom();if(file&&S.active!=='home'){file.view={...view};stashScene()}S.active='home';setBodyMode();document.title='Driftboard';renderTabs();renderHome();persist()}
+function closeTab(id){const i=S.open.indexOf(id);if(i<0)return;{const f=S.files.find(x=>x.id===id);if(f){bodyUsed.set(f,Date.now());unstash(f)}releaseLater()}if(S.active===id&&file){file.view={...view}}S.open.splice(i,1);
   if(S.active===id){const next=S.open[i]||S.open[i-1];if(next)openFile(next);else goHome()}else renderTabs();persist()}
 function renderTabs(){$('#homeBtn').classList.toggle('on',S.active==='home');
   $('#tabstrip').innerHTML=S.open.map(id=>{const f=S.files.find(x=>x.id===id);if(!f)return'';return`<div class="tab ${S.active===id?'on':''}" data-tab="${id}" title="${esc(f.name)}"><span class="dot k-${f.kind}"></span><span class="nm">${esc(f.name)}</span><button class="x" data-close="${id}" title="Close tab">×</button></div>`}).join('');
@@ -2274,10 +2334,14 @@ function boardSVG(f,plan,css){const m=mode;mode=f.kind;noAssets=true;zFile=f;lod
     if(thumbCss==null)thumbCss=exportCss();
     return{W,H,svg:`<svg xmlns="${NS}" width="${W}" height="${H}" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}"><style>${css||''}${thumbCss}</style>${$('#stage defs').outerHTML}${body}</svg>`}}
   finally{mode=m;noAssets=false;zFile=null;lodZ=0}}
-async function makeBoardThumb(f){await ensureBody(f);const key=thumbKey(f);await loadHave();
+async function makeBoardThumb(f){if(lazyFiles.has(f)){const rec=await DB.get('bthumb:'+f.id).catch(()=>null);if(rec&&rec.k===thumbKey(f)&&rec.b&&(rec.img||rec.n===0))return URL.createObjectURL(rec.b)}
+  const was=lazyFiles.has(f);bodyHold++;try{return await makeBoardThumb0(f)}finally{bodyHold--;bodyUsed.set(f,Date.now());
+    // read only to draw its card: let it go again right away, so drawing many cards never holds many boards
+    if(was&&!bodyHold&&!persisting&&canRelease(f))dropBody(f);else releaseLater()}}
+async function makeBoardThumb0(f){await ensureBody(f);const key=thumbKey(f);await loadHave();
   const plan=thumbPlan(f);if(!plan)return'';const{ras,vec}=thumbImages(f,plan.sc);const names=ras.map(x=>x.n);const ready=names.every(n=>prevHave.mini.has(n));
   const rec=await DB.get('bthumb:'+f.id).catch(()=>null);
-  if(rec&&rec.k===key&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);return URL.createObjectURL(rec.b)}
+  if(rec&&rec.k===key&&rec.b&&(rec.img||!names.length||!ready)){if(!rec.img&&names.length)upgradeThumbLater(f,names);else if(rec.n===undefined)DB.batch([['bthumb:'+f.id,{...rec,n:names.length}]]).catch(()=>{});return URL.createObjectURL(rec.b)}
   let img=false;const imgs=new Map();
   if(names.length&&ready){// the 1024 preview for images drawn bigger than the small one, else the small one
     const keys=ras.map(x=>(x.px>MINI*1.1&&prevHave.thumb.has(x.n)?'thumb:':'mini:')+x.n);const bs=await DB.getMany(keys);
@@ -2287,7 +2351,7 @@ async function makeBoardThumb(f){await ensureBody(f);const key=thumbKey(f);await
   const css=await thumbFontCss(f);
   thumbImgs=imgs;let d;try{d=boardSVG(f,plan,css)}finally{thumbImgs=null}const im=new Image();im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(d.svg);await im.decode();
   const c=document.createElement('canvas');c.width=d.W;c.height=d.H;c.getContext('2d').drawImage(im,0,0,d.W,d.H);
-  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(thumbKey(f)===key)DB.batch([['bthumb:'+f.id,{k:key,u:f.updated,b,img}]]).catch(()=>{});return URL.createObjectURL(b)}
+  const b=await new Promise(r=>c.toBlob(r,'image/webp',.85));if(!b)return'';if(thumbKey(f)===key)DB.batch([['bthumb:'+f.id,{k:key,u:f.updated,b,img,n:names.length}]]).catch(()=>{});return URL.createObjectURL(b)}
 async function thumbWork(){if(thumbBusy)return;thumbBusy=true;
   try{while(thumbQ.length){// cards on screen first
       let i=thumbQ.findIndex(f=>{const el=document.querySelector(`img[data-thumb="${f.id}"]`);if(!el)return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight});if(i<0)i=0;
@@ -2431,7 +2495,8 @@ function download(name,blob){const a=document.createElement('a');a.href=URL.crea
 const fname=s=>s.replace(/[^\w\- ]+/g,'').trim()||'driftboard';
 $('#exportJson').onclick=()=>{exportBundle(fname(file.name)+'.driftboard',{driftboard:3,files:[file]},[file]);$('#menu').classList.remove('show')};
 // JSON alone when there are no stored images; otherwise a .zip holding the JSON plus an assets/ folder of original image files.
-async function exportBundle(base,data,files){await Promise.all(files.map(ensureBody));const ns=new Set();files.forEach(f=>imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))}));
+async function exportBundle(base,data,files){bodyHold++;try{return await exportBundle0(base,data,files)}finally{bodyHold--;files.forEach(f=>bodyUsed.set(f,Date.now()));releaseLater()}}
+async function exportBundle0(base,data,files){await Promise.all(files.map(ensureBody));const ns=new Set();files.forEach(f=>imageRefs(f,(it,k)=>{if(isAsset(it[k]))ns.add(it[k].slice(7))}));
   const json=new Blob([JSON.stringify(data)],{type:'application/json'});if(!ns.size){download(base+'.json',json);return}
   toast('Packing '+ns.size+' image'+(ns.size===1?'':'s')+'…');const entries=[{name:base+'.json',blob:json}];let lost=0;
   for(const nm of ns){const b=await DB.get('asset:'+nm);if(b)entries.push({name:'assets/'+nm,blob:b});else lost++}
@@ -2464,7 +2529,8 @@ const ipTime=ms=>{const s=Math.round(ms/1000);return s<60?s+' s':Math.floor(s/60
 function ipProgress(st){const pct=st.total?Math.round(st.i/st.total*100):0;const el=Date.now()-IP.start;const eta=st.i>0&&st.i<st.total?` · about ${ipTime(el/st.i*(st.total-st.i))} left`:'';
   ipShow(`<b>Importing boards</b><div class="ipBar"><i style="width:${pct}%"></i></div><div>${st.i} of ${st.total} boards (${pct}%)${eta}</div><div class="ipCur">${esc(st.cur||'')}${st.imgs?` · image ${st.img} of ${st.imgs}`:''}</div><div class="ipSub">${st.n} added${st.replaced?`, ${st.replaced} updated`:''}${st.bad?`, ${st.bad} failed`:''}${st.missing?`, ${st.missing} images not found`:''} · ${st.stored} images stored</div><div class="ipSub">You can keep working while this runs. Don't close Driftboard.</div>`)}
 // list: picked files. .json files are boards; .zip files are backups (board json + assets/); anything else is an image that boards may point at by relative path.
-async function importFiles(list,fromDir){await allBodies().catch(e=>toast(e.message));IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,replaced:0,kept:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;const madeFolders=new Set();
+async function importFiles(list,fromDir){bodyHold++;try{return await importFiles0(list,fromDir)}finally{bodyHold--;S.files.forEach(f=>bodyUsed.set(f,Date.now()));releaseLater()}}
+async function importFiles0(list,fromDir){await allBodies().catch(e=>toast(e.message));IP.start=Date.now();const st={i:0,total:0,n:0,skip:0,replaced:0,kept:0,bad:0,missing:0,stored:0,cur:'Reading files…',img:0,imgs:0};const badNames=[];let lastId=null;const madeFolders=new Set();
   ipProgress(st);
   const rel=f=>normPath(f.webkitRelativePath||f.name);const byPath=new Map(),byName=new Map();
   for(const f of list){byPath.set(rel(f),f);byName.set(f.name.toLowerCase(),f)}
@@ -2535,8 +2601,13 @@ function slideSVGInner(s){return $('#stage defs').outerHTML+`<style>${exportCss(
 function showPlay(dir){const s=file.slides[playIdx];const svg=$('#playSvg');playDraw=true;try{svg.innerHTML=slideSVGInner(s)}finally{playDraw=false}playerVideos(svg);
   svg.classList.remove('tr-fade','tr-slide','tr-slide-back','tr-zoom','tr-rise');void svg.getBoundingClientRect();
   if(dir&&s.trans)svg.classList.add('tr-'+(s.trans==='slide'&&dir<0?'slide-back':s.trans));
-  $('#playNum').textContent=`${playIdx+1} / ${file.slides.length}`;$('#playNotes').textContent=s.notes||'(no notes for this slide)';updatePresenter()}
-function stopPlay(){$('#player').classList.remove('show');$('#playSvg').querySelectorAll('video').forEach(v=>v.pause());if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});if(presWin&&!presWin.closed)presWin.close();presWin=null;gotoSlide(playIdx)}
+  $('#playNum').textContent=`${playIdx+1} / ${file.slides.length}`;$('#playNotes').textContent=s.notes||'(no notes for this slide)';updatePresenter();warmSlides()}
+// load and decode the full images of the next and previous slides while this one is up, so stepping shows them at once
+let warmImgs=[];
+function warmSlides(){const keep=[];for(const j of [playIdx+1,playIdx-1,playIdx+2]){const s=file.slides[j];if(!s)continue;
+  for(const it of s.items){const v=it.type==='image'?it.src:it.type==='link'?it.image:null;if(!isAsset(v)||VIDEO_RE.test(v))continue;const n=v.slice(7);
+    const im=new Image();keep.push(im);loadAsset(n).then(u=>{if(u&&warmImgs.includes(im)){im.src=u;im.decode().catch(()=>{})}})}}warmImgs=keep}
+function stopPlay(){warmImgs=[];$('#player').classList.remove('show');$('#playSvg').querySelectorAll('video').forEach(v=>v.pause());if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});if(presWin&&!presWin.closed)presWin.close();presWin=null;gotoSlide(playIdx)}
 function step(d){const n=Math.max(0,Math.min(file.slides.length-1,playIdx+d));if(n===playIdx)return;const dir=n>playIdx?1:-1;playIdx=n;showPlay(Math.abs(d)>1?0:dir)}
 function playKey(e){const k=e.key;if(['ArrowRight','ArrowDown',' ','PageDown','Enter'].includes(k)){e.preventDefault();step(1)}else if(['ArrowLeft','ArrowUp','PageUp','Backspace'].includes(k)){e.preventDefault();step(-1)}else if(k==='Escape'){stopPlay()}else if(k==='Home')step(-1e9);else if(k==='End')step(1e9);else if(k==='n'||k==='N')$('#playNotes').classList.toggle('show')}
 $('#playNotesBtn').onclick=e=>{e.stopPropagation();$('#playNotes').classList.toggle('show')};
@@ -2611,6 +2682,7 @@ if(window.driftNative){if(driftNative.onUpdateReady)driftNative.onUpdateReady(v=
   if(!S.pruned151){const roots=S.folders.filter(f=>!f.parent&&f.name==='Figma boards');const ids=new Set();const add=id=>{ids.add(id);S.folders.filter(x=>x.parent===id).forEach(x=>add(x.id))};roots.forEach(r=>add(r.id));
     if(ids.size&&pruneEmptyFolders(ids))renderHome&&S.active==='home'&&renderHome();S.pruned151=true;persist()}
   // move any embedded data: images into the asset store, then drop images nothing uses (only once every board is read)
-  try{await allBodies();let moved=false;for(const f of S.files){const r=await internalize(f,null);if(r.changed){dirtyIds.add(f.id);moved=true}}if(moved){await persist();thumbCache.clear()}await gcAssets()}catch(e){console.warn('asset upkeep',e)}
+  // tidy stored images a little after start, without reading every board into memory
+  setTimeout(()=>gcAssets(),15000);
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
