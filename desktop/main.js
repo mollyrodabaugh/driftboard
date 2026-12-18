@@ -183,6 +183,22 @@ ipcMain.handle('import-pick', async () => {
   return listImport(r.filePaths[0]);
 });
 ipcMain.handle('import-list', (_e, root) => fs.existsSync(root) ? listImport(root) : null);
+// Fetch a picture or video for the page when the site won't serve it to the app's page (no CORS, or a CDN that only
+// serves its own site, like Midjourney's). Tries as the site itself first, then plainly.
+ipcMain.handle('fetch-url', async (_e, url) => {
+  let u; try { u = new URL(url); } catch { return { ok: false, error: 'bad url' }; }
+  if (!/^https?:$/.test(u.protocol)) return { ok: false, error: 'bad url' };
+  const site = /(^|\.)midjourney\.com$/i.test(u.hostname) ? 'https://www.midjourney.com' : u.origin;
+  let last = '';
+  for (const headers of [{ Origin: site, Referer: site + '/' }, { Referer: site + '/' }, {}]) {
+    try {
+      const r = await net.fetch(u.href, { headers, bypassCustomProtocolHandlers: true });
+      if (r.ok) return { ok: true, status: r.status, type: r.headers.get('content-type') || '', buf: new Uint8Array(await r.arrayBuffer()) };
+      last = 'HTTP ' + r.status;
+    } catch (e) { last = String((e && e.message) || e); }
+  }
+  return { ok: false, error: last };
+});
 ipcMain.handle('restart-app', () => { app.relaunch(); app.quit(); });
 ipcMain.handle('update-check', () => { checkSoon(60 * 1000); return pendingUpdate; });
 ipcMain.handle('app-version', () => ({ shell: app.getVersion(), web: webVersion, pending: pendingUpdate }));

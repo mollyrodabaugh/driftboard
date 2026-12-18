@@ -2097,7 +2097,8 @@ const isImageFile=f=>!!f&&(/^image\//.test(f.type||'')||/\.(png|jpe?g|gif|webp|s
 const IMG_URL_RE=/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
 const boardOpen=()=>!!(S.active!=='home'&&file&&ctx);
 const dropTypes=e=>[...((e.dataTransfer&&e.dataTransfer.types)||[])];
-const outsideDrag=e=>{const t=dropTypes(e);return t.includes('Files')||t.includes('text/uri-list')||t.includes('text/html')};
+let innerDrag=false;document.addEventListener('dragstart',()=>{innerDrag=true});document.addEventListener('dragend',()=>{innerDrag=false});
+const outsideDrag=e=>{if(innerDrag)return false;const t=dropTypes(e);return t.length>0};
 const inField=e=>!!(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'));
 document.addEventListener('dragover',e=>{if(!boardOpen()||inField(e)||!outsideDrag(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy';document.body.classList.add('dropping')});
 document.addEventListener('dragleave',e=>{if(!e.relatedTarget||e.relatedTarget===document.documentElement)document.body.classList.remove('dropping')});
@@ -2112,7 +2113,7 @@ function mediaFromHtml(html,base){if(!html)return null;let d;try{d=new DOMParser
     if(ss){let best=0;for(const c of ss.split(/,\s+/)){const [u,wd]=c.trim().split(/\s+/);const n=parseFloat(wd)||1;if(u&&n>=best){best=n;s=u}}}
     if(s&&abs(s))return{url:abs(s),kind:'image'}}
   return null}
-const kindOfUrl=u=>{if(/^data:image\//i.test(u))return'image';if(/^data:video\//i.test(u))return'video';let p=u;try{p=new URL(u).pathname}catch(e){}return VIDEO_RE.test(p)?'video':IMG_URL_RE.test(p)?'image':''};
+const kindOfUrl=u=>{if(/^https:\/\/cdn\.midjourney\.com\/video\//i.test(u))return'video';if(/^data:image\//i.test(u))return'image';if(/^data:video\//i.test(u))return'video';let p=u;try{p=new URL(u).pathname}catch(e){}return VIDEO_RE.test(p)?'video':IMG_URL_RE.test(p)?'image':''};
 async function dropOnBoard(dt,at){const files=[...(dt.files||[])];
   const media=files.filter(f=>isImageFile(f)||isVideoFile(f));
   if(!media.length&&files.some(f=>/\.(json|zip)$/i.test(f.name)))return importFiles(files);
@@ -2120,10 +2121,23 @@ async function dropOnBoard(dt,at){const files=[...(dt.files||[])];
   if(files.length){toast('Only images, videos and Driftboard files can be dropped here');return}
   const uri=(dt.getData('text/uri-list')||'').split(/\r?\n/).map(s=>s.trim()).find(s=>s&&!s.startsWith('#'))||'';
   const txt=(dt.getData('text/plain')||'').trim();
-  let m=mediaFromHtml(dt.getData('text/html'),uri);
-  if(!m){const u=uri||(/^(https?:|data:)\S+$/i.test(txt)?txt:'');if(u)m={url:u,kind:kindOfUrl(u)}}
-  if(!m)return;
-  return placeMedia([m],at)}
+  let list=[];const m=mediaFromHtml(dt.getData('text/html'),uri);if(m)list.push(m);
+  if(!list.length)list=payloadMedia(dt);
+  if(!list.length){const u=uri||(/^(https?:|data:)\S+$/i.test(txt)?txt:'');if(u)list.push({url:u,kind:kindOfUrl(u)})}
+  if(!list.length){toast("Couldn't find a picture or video in that drag");console.warn('drop: nothing usable',[...dt.types]);return}
+  return placeMedia(list.map(x=>({...x,url:fullSizeUrl(x.url)})),at)}
+// sites that drag their own data (Midjourney sends {"url":"https://cdn.midjourney.com/<job>/0_0.png",…} as application/json/internal):
+// any picture or video address found in the drag's other data
+function payloadMedia(dt){const out=[],seen=new Set();
+  const add=(u,k)=>{if(typeof u!=='string'||!/^https?:\/\//i.test(u)||seen.has(u))return;const kind=k||kindOfUrl(u);if(!kind)return;seen.add(u);out.push({url:u,kind})};
+  const walk=(v,d)=>{if(d>6||v==null)return;if(typeof v==='string'){add(v);return}if(Array.isArray(v)){v.forEach(x=>walk(x,d+1));return}
+    if(typeof v==='object'){const k=/video/i.test(v.type||'')?'video':/image/i.test(v.type||'')?'image':'';for(const key of ['url','src','video_url','videoUrl','image_url','imageUrl','full','original'])if(typeof v[key]==='string'&&/^https?:/i.test(v[key]))add(v[key],kindOfUrl(v[key])||k);
+      for(const x of Object.values(v))walk(x,d+1)}};
+  for(const t of dt.types){if(t==='Files'||t==='text/html'||t==='text/uri-list')continue;let s='';try{s=dt.getData(t)}catch(e){}if(!s||s.length>2e6)continue;
+    let j;try{j=JSON.parse(s)}catch(e){j=undefined}if(j!==undefined)walk(j,0);else(s.match(/https?:\/\/[^\s"'<>]+/g)||[]).forEach(u=>add(u))}
+  return out}
+// prefer the original over a site's preview size (Midjourney: 0_1_640_N.webp → 0_1.png)
+function fullSizeUrl(u){const m=/^(https:\/\/cdn\.midjourney\.com\/[0-9a-f-]{36}\/)(\d+_\d+)_\d+_N\.(?:webp|png|jpe?g)(?:\?.*)?$/i.exec(u||'');return m?m[1]+m[2]+'.png':u}
 function imgSize(url){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>res({w:im.naturalWidth||400,h:im.naturalHeight||300});im.onerror=()=>rej(new Error('image'));im.src=url})}
 const urlName=u=>{try{return decodeURIComponent(new URL(u).pathname.split('/').pop())||''}catch(e){return''}};
 // turn one dropped/picked thing into the fields of a new item ({type,src,w,h,…}), or a link card ({type:'link'})
@@ -2133,6 +2147,7 @@ async function mediaItem(x){
     const src=await storeAsset(f,f.name);let s;try{s=await imgSize(await loadAsset(src.slice(7)))}catch(e){throw new Error('Could not read '+(f.name||'that image'))}return{type:'image',src,w:s.w,h:s.h}}
   const url=x.url;let blob=null;
   try{const r=await fetch(url,{mode:'cors',credentials:'omit'});if(r.ok)blob=await r.blob()}catch(e){}
+  if(!blob&&/^https?:/i.test(url)&&window.driftNative&&driftNative.fetchUrl){try{const r=await driftNative.fetchUrl(url);if(r&&r.ok)blob=new Blob([r.buf],{type:(r.type||'').split(';')[0].trim()})}catch(e){console.warn('native fetch',e)}}
   if(blob){const ty=blob.type||'';const nm=urlName(url);
     if(/^video\//.test(ty)||(!/^image\//.test(ty)&&x.kind==='video'))return mediaItem({file:new File([blob],VIDEO_RE.test(nm)?nm:'video.'+(TYPE_EXT[ty]||'mp4'),{type:ty||'video/mp4'})});
     if(/^image\//.test(ty)||x.kind==='image')return mediaItem({file:new File([blob],IMG_URL_RE.test(nm)?nm:'image.'+(TYPE_EXT[ty]||'png'),{type:ty||'image/png'})});
@@ -2141,6 +2156,7 @@ async function mediaItem(x){
   if(/^blob:/i.test(url))throw new Error("That page didn't hand over the file");
   if(x.kind!=='video'){try{const s=await imgSize(url);return{type:'image',src:url,w:s.w,h:s.h,live:true}}catch(e){}}
   if(x.kind!=='image'){try{const meta=await probeVideo(url);const o={type:'video',src:url,w:meta.w,h:meta.h,vw:meta.w,vh:meta.h,live:true};if(meta.dur)o.dur=Math.round(meta.dur*100)/100;return o}catch(e){}}
+  if(/^https:\/\/[^\/]*midjourney\.com\//i.test(url))throw new Error(window.driftNative?(driftNative.fetchUrl?'Midjourney refused the download':'Install desktop 1.7 to drop Midjourney pictures'):'Midjourney only lets the desktop app copy its pictures');
   if(/^https?:/i.test(url))return{type:'link',url};
   throw new Error('Could not get that '+(x.kind||'item'))}
 // add images/videos (files or web addresses) centred on `at`, in a grid when there are several
