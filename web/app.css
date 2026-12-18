@@ -291,5 +291,8 @@ body:not(.native) .only-native{display:none!important}
 #proto .pscr svg{display:block}
 #proto .pov{box-shadow:0 10px 40px rgba(0,0,0,.45)}
 #proto .pdim{position:absolute;inset:0;background:rgba(0,0,0,.35)}
-#proto .phot{position:absolute;pointer-events:none;background:rgba(59,109,240,.18);outline:2px solid rgba(59,109,240,.8);border-radius:2px;opacity:0;transition:opacity .25s}
+#proto .phot{fill:rgba(59,109,240,.18);stroke:rgba(59,109,240,.85);stroke-width:2;vector-effect:non-scaling-stroke;opacity:0;transition:opacity .25s}
+#proto .pbox{position:relative;overflow:hidden}
+#proto .pscroll{scrollbar-width:thin;overscroll-behavior:contain}
+#proto .ppin{pointer-events:none}#proto .ppin [data-id]{pointer-events:auto}
 #proto.hints .phot,#proto.flash .phot{opacity:1}

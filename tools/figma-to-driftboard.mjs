@@ -474,7 +474,7 @@ function simLayout(fr, L, ks) {
   return { box, out };
 }
 function structure(outFiles, ctx, doc) {
-  const st = { 'components kept as components': 0, 'instances kept as linked instances': 0, 'instances left as plain copies (they differ from their component in ways Driftboard can\'t express)': 0, 'auto layout kept': 0, 'auto layout left as fixed positions (Driftboard would place things differently)': 0, 'constraints kept': 0, 'shared styles kept': 0, 'colour variables kept as styles': 0, 'prototype links saved (not playable yet)': 0 };
+  const st = { 'components kept as components': 0, 'instances kept as linked instances': 0, 'instances left as plain copies (they differ from their component in ways Driftboard can\'t express)': 0, 'auto layout kept': 0, 'auto layout left as fixed positions (Driftboard would place things differently)': 0, 'constraints kept': 0, 'shared styles kept': 0, 'colour variables kept as styles': 0, 'prototype links kept': 0, 'scrolling frames kept': 0, 'layers fixed while scrolling': 0 };
   const lists = outFiles.map(o => o.items);
   const where = new Map(); lists.forEach(L => L.forEach(it => where.set(it.id, { it, L })));
   const nodeOf = id => ctx.nodes.get(id);
@@ -600,9 +600,18 @@ function structure(outFiles, ctx, doc) {
     const fv = (bv.fills || [])[0], sv = (bv.strokes || [])[0];
     if (fv && fv.id) { if (n.type === 'TEXT') { if (!it.inkStyle) { const id = vs(fv.id, it.ink); if (id) { it.inkStyle = id; st['colour variables kept as styles']++; } } } else if (!it.fillStyle) { const id = vs(fv.id, it.fill); if (id) { it.fillStyle = id; st['colour variables kept as styles']++; } } }
     if (sv && sv.id && !it.strokeStyle) { const id = vs(sv.id, it.stroke); if (id) { it.strokeStyle = id; st['colour variables kept as styles']++; } } }
-  // prototype links, kept for a future prototype player (Driftboard can't play them yet)
-  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (!n || !n.interactions || !n.interactions.length) continue;
-    it.proto = n.interactions.map(x => ({ trigger: x.trigger, actions: (x.actions || []).map(a => a && a.destinationId ? { ...a, destinationId: idFor(a.destinationId) } : a) })); st['prototype links saved (not playable yet)']++; }
+  // prototype links: Figma's own records (Driftboard 1.18 plays them), plus scrolling frames and layers fixed while scrolling
+  const SCROLL = { VERTICAL_SCROLLING: 'v', HORIZONTAL_SCROLLING: 'h', HORIZONTAL_AND_VERTICAL_SCROLLING: 'both' };
+  for (const L of lists) for (const it of L) { const n = nodeOf(it.id); if (!n) continue;
+    let ix = n.interactions && n.interactions.length ? n.interactions : null;
+    if (!ix && n.transitionNodeID) ix = [{ trigger: { type: 'ON_CLICK' }, actions: [{ type: 'NODE', destinationId: n.transitionNodeID, navigation: 'NAVIGATE', transition: n.transitionDuration ? { type: 'DISSOLVE', duration: n.transitionDuration > 20 ? n.transitionDuration / 1000 : n.transitionDuration } : null }] }];
+    const mapAct = a => { if (!a || typeof a !== 'object') return a; const o = { ...a }; if (o.destinationId) o.destinationId = idFor(o.destinationId); if (Array.isArray(o.conditionalBlocks)) o.conditionalBlocks = o.conditionalBlocks.map(b => ({ ...b, actions: (b.actions || []).map(mapAct) })); return o; };
+    if (ix) { it.proto = ix.map(x => ({ trigger: x.trigger, actions: (x.actions || []).map(mapAct) })); st['prototype links kept']++; }
+    if (it.type === 'frame' && SCROLL[n.overflowDirection]) { it.scroll = SCROLL[n.overflowDirection]; st['scrolling frames kept']++;
+      // a top-level frame taller than the page's prototype device scrolls inside a device-sized screen
+      const pg = ctx.parentOf.get(n.id); const dev = pg && pg.type === 'CANVAS' && pg.prototypeDevice; const ds = dev && dev.type !== 'NONE' && dev.size;
+      if (ds && ds.width > 0 && ds.height > 0 && it.scroll !== 'h') { const vh = Math.round(ds.height * it.w / ds.width); if (it.h > vh + 1) it.vp = [Math.round(it.w), vh]; } }
+    if (n.scrollBehavior === 'FIXED' || n.isFixed) { it.pin = true; st['layers fixed while scrolling']++; } }
   if (colors.size || texts.size) outFiles[0].styles = { colors: [...colors.values()], texts: [...texts.values()] };
   return st;
 }
