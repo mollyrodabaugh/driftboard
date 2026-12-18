@@ -577,7 +577,7 @@ function ensureFont(f){if(!f||FONTS[f]||GENERIC.has(f)||fontRequested.has(f))ret
   let done;fontSheet.set(f,new Promise(r=>done=r));
   const fam=encodeURIComponent(f).replace(/%20/g,'+');
   const add=(urls)=>{const u=urls.shift();if(!u)return done(null);const l=document.createElement('link');l.rel='stylesheet';l.href=u;l.onerror=()=>{l.remove();add(urls)};
-    l.onload=()=>{done(u);document.fonts&&document.fonts.ready.then(()=>{refitTexts();render()})};document.head.appendChild(l)};
+    l.onload=()=>{done(u);document.fonts&&document.fonts.ready.then(()=>{refitTexts();render();refreshSlideThumbs(true)})};document.head.appendChild(l)};
   const go=async()=>{if(localFonts&&localFonts.has&&localFonts.has(f))return done(null);let full=null;try{full=gfUrl(f,await gfAxes(f))}catch(e){}
     add([full,`https://fonts.googleapis.com/css2?family=${fam}:ital,wght@0,100..900;1,100..900&display=swap`,`https://fonts.googleapis.com/css2?family=${fam}&display=swap`].filter(Boolean))};
   setTimeout(go,0)}
@@ -1399,7 +1399,7 @@ function watchSlideThumbs(L){if(!('IntersectionObserver' in window)){L.querySele
   slideIO.disconnect();L.querySelectorAll('svg[data-lazy]').forEach(svg=>slideIO.observe(svg))}
 function slideOfThumb(svg){if(mode!=='present'||!file||!file.slides)return null;const el=svg.closest('[data-sid]');return el&&file.slides.find(s=>s.id===el.dataset.sid)}
 // a preview arrived: redraw the thumbnails that were still missing a picture
-function refreshSlideThumbs(){if(mode!=='present'||!file||S.active==='home')return;$('#left').querySelectorAll('svg[data-miss]').forEach(svg=>{const s=slideOfThumb(svg);if(s)fillSlideThumb(svg,s)})}
+function refreshSlideThumbs(all){if(mode!=='present'||!file||S.active==='home')return;$('#left').querySelectorAll(all?'.slide svg:not([data-lazy])':'svg[data-miss]').forEach(svg=>{const s=slideOfThumb(svg);if(s)fillSlideThumb(svg,s)})}
 function updateSlidesPanel(){const L=$('#left');const els=[...L.querySelectorAll('[data-slide]')];
   if(slidesPanelOf!==file||els.length!==file.slides.length||els.some((el,i)=>el.dataset.sid!==file.slides[i].id)){L.innerHTML=slidesHTML();slidesPanelOf=file;watchSlideThumbs(L);return}
   els.forEach((el,i)=>el.classList.toggle('on',i===file.cur));const s=file.slides[file.cur];const svg=els[file.cur]&&els[file.cur].querySelector('svg');
