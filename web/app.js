@@ -2080,13 +2080,81 @@ function autoInk(){if(mode!=='present')return'#1f1d1a';const c=hex(ctx.bg||'#fff
 const centerW=()=>{const a=visibleArea();return toW(a.x+a.w/2,a.y+a.h/2)};
 
 /* ---------- images ---------- */
-$('#imgIn').onchange=e=>{const f=e.target.files[0];if(f)addImageFile(f,centerW());e.target.value=''};
-$('#vidIn').onchange=e=>{const f=e.target.files[0];if(f)addVideoFile(f,centerW());e.target.value=''};
-stage.addEventListener('dragover',e=>e.preventDefault());
-stage.addEventListener('drop',e=>{e.preventDefault();const fs=[...e.dataTransfer.files];const f=fs.find(f=>f.type.startsWith('image/'));const vf=fs.find(isVideoFile);if(vf)addVideoFile(vf,toW(e.clientX,e.clientY));else if(f)addImageFile(f,toW(e.clientX,e.clientY));else{const all=[...e.dataTransfer.files];if(all.some(f=>/\.(json|zip)$/i.test(f.name)))importFiles(all)}});
-async function addImageFile(file_,at){let src,w,h;
-  try{src=await storeAsset(file_,file_.name);const u=await loadAsset(src.slice(7));const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=u});w=img.naturalWidth||400;h=img.naturalHeight||300}catch(e){toast('Could not read that image');return}
-  const maxW=mode==='present'?960:480;const dw=Math.min(w,maxW),dh=dw*h/w;snapshot();const it={id:uid(),type:'image',x:at.x-dw/2,y:at.y-dh/2,w:dw,h:dh,src};ctx.items.push(it);sel=new Set([it.id]);setTool('select');save();render()}
+$('#imgIn').onchange=e=>{const fs=[...e.target.files];if(fs.length)placeMedia(fs.map(f=>({file:f})),centerW());e.target.value=''};
+$('#vidIn').onchange=e=>{const fs=[...e.target.files];if(fs.length)placeMedia(fs.map(f=>({file:f})),centerW());e.target.value=''};
+/* Drop anything onto an open board: any number of images and videos from File Explorer (laid out in a grid),
+   and images or videos dragged out of a web page — the file itself when the browser hands it over, else fetched from
+   its address. A site that doesn't allow a copy leaves the picture/video loading from the web; a plain web link
+   becomes a link card. Driftboard .json/.zip files still import. */
+const isImageFile=f=>!!f&&(/^image\//.test(f.type||'')||/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(f.name||''));
+const IMG_URL_RE=/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+const boardOpen=()=>!!(S.active!=='home'&&file&&ctx);
+const dropTypes=e=>[...((e.dataTransfer&&e.dataTransfer.types)||[])];
+const outsideDrag=e=>{const t=dropTypes(e);return t.includes('Files')||t.includes('text/uri-list')||t.includes('text/html')};
+const inField=e=>!!(e.target&&e.target.closest&&e.target.closest('input,textarea,select,[contenteditable="true"]'));
+document.addEventListener('dragover',e=>{if(!boardOpen()||inField(e)||!outsideDrag(e))return;e.preventDefault();e.dataTransfer.dropEffect='copy';document.body.classList.add('dropping')});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget||e.relatedTarget===document.documentElement)document.body.classList.remove('dropping')});
+document.addEventListener('drop',e=>{document.body.classList.remove('dropping');if(!boardOpen()||inField(e)||!outsideDrag(e))return;e.preventDefault();
+  const r=stage.getBoundingClientRect(),onStage=e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
+  dropOnBoard(e.dataTransfer,onStage?toW(e.clientX,e.clientY):centerW())});
+// the dragged picture or video in a page fragment (largest srcset candidate wins)
+function mediaFromHtml(html,base){if(!html)return null;let d;try{d=new DOMParser().parseFromString(html,'text/html')}catch(e){return null}
+  const abs=u=>{try{return new URL(u,base||undefined).href}catch(e){return /^(https?:|data:|blob:)/i.test(u)?u:''}};
+  const v=d.querySelector('video');if(v){const s=v.getAttribute('src')||(v.querySelector('source[src]')||{getAttribute:()=>''}).getAttribute('src');if(s&&abs(s))return{url:abs(s),kind:'video'}}
+  const im=d.querySelector('img');if(im){let s=im.getAttribute('src')||'';const ss=im.getAttribute('srcset');
+    if(ss){let best=0;for(const c of ss.split(/,\s+/)){const [u,wd]=c.trim().split(/\s+/);const n=parseFloat(wd)||1;if(u&&n>=best){best=n;s=u}}}
+    if(s&&abs(s))return{url:abs(s),kind:'image'}}
+  return null}
+const kindOfUrl=u=>{if(/^data:image\//i.test(u))return'image';if(/^data:video\//i.test(u))return'video';let p=u;try{p=new URL(u).pathname}catch(e){}return VIDEO_RE.test(p)?'video':IMG_URL_RE.test(p)?'image':''};
+async function dropOnBoard(dt,at){const files=[...(dt.files||[])];
+  const media=files.filter(f=>isImageFile(f)||isVideoFile(f));
+  if(!media.length&&files.some(f=>/\.(json|zip)$/i.test(f.name)))return importFiles(files);
+  if(media.length){if(media.length<files.length)toast(`Skipped ${files.length-media.length} file(s) that aren't images or videos`);return placeMedia(media.map(f=>({file:f})),at)}
+  if(files.length){toast('Only images, videos and Driftboard files can be dropped here');return}
+  const uri=(dt.getData('text/uri-list')||'').split(/\r?\n/).map(s=>s.trim()).find(s=>s&&!s.startsWith('#'))||'';
+  const txt=(dt.getData('text/plain')||'').trim();
+  let m=mediaFromHtml(dt.getData('text/html'),uri);
+  if(!m){const u=uri||(/^(https?:|data:)\S+$/i.test(txt)?txt:'');if(u)m={url:u,kind:kindOfUrl(u)}}
+  if(!m)return;
+  return placeMedia([m],at)}
+function imgSize(url){return new Promise((res,rej)=>{const im=new Image();im.onload=()=>res({w:im.naturalWidth||400,h:im.naturalHeight||300});im.onerror=()=>rej(new Error('image'));im.src=url})}
+const urlName=u=>{try{return decodeURIComponent(new URL(u).pathname.split('/').pop())||''}catch(e){return''}};
+// turn one dropped/picked thing into the fields of a new item ({type,src,w,h,…}), or a link card ({type:'link'})
+async function mediaItem(x){
+  if(x.file){const f=x.file;
+    if(isVideoFile(f)&&!isImageFile(f)){const {src,meta}=await readVideo(f);const o={type:'video',src,w:meta.w,h:meta.h,vw:meta.w,vh:meta.h};if(meta.poster)o.poster=meta.poster;if(meta.dur)o.dur=Math.round(meta.dur*100)/100;return o}
+    const src=await storeAsset(f,f.name);let s;try{s=await imgSize(await loadAsset(src.slice(7)))}catch(e){throw new Error('Could not read '+(f.name||'that image'))}return{type:'image',src,w:s.w,h:s.h}}
+  const url=x.url;let blob=null;
+  try{const r=await fetch(url,{mode:'cors',credentials:'omit'});if(r.ok)blob=await r.blob()}catch(e){}
+  if(blob){const ty=blob.type||'';const nm=urlName(url);
+    if(/^video\//.test(ty)||(!/^image\//.test(ty)&&x.kind==='video'))return mediaItem({file:new File([blob],VIDEO_RE.test(nm)?nm:'video.'+(TYPE_EXT[ty]||'mp4'),{type:ty||'video/mp4'})});
+    if(/^image\//.test(ty)||x.kind==='image')return mediaItem({file:new File([blob],IMG_URL_RE.test(nm)?nm:'image.'+(TYPE_EXT[ty]||'png'),{type:ty||'image/png'})});
+    if(/^https?:/i.test(url))return{type:'link',url}}
+  // the site doesn't allow a copy: show it straight from the web
+  if(/^blob:/i.test(url))throw new Error("That page didn't hand over the file");
+  if(x.kind!=='video'){try{const s=await imgSize(url);return{type:'image',src:url,w:s.w,h:s.h,live:true}}catch(e){}}
+  if(x.kind!=='image'){try{const meta=await probeVideo(url);const o={type:'video',src:url,w:meta.w,h:meta.h,vw:meta.w,vh:meta.h,live:true};if(meta.dur)o.dur=Math.round(meta.dur*100)/100;return o}catch(e){}}
+  if(/^https?:/i.test(url))return{type:'link',url};
+  throw new Error('Could not get that '+(x.kind||'item'))}
+// add images/videos (files or web addresses) centred on `at`, in a grid when there are several
+async function placeMedia(list,at){if(!list.length)return;const many=list.length>1;
+  const vids_=list.filter(x=>x.file?isVideoFile(x.file)&&!isImageFile(x.file):x.kind==='video').length;
+  toast(many?`Adding ${list.length} items…`:vids_?'Adding video…':'Adding image…');
+  const got=[];let bad=0,live=0,lastErr='';
+  for(const x of list){try{got.push(await mediaItem(x))}catch(e){bad++;lastErr=e.message||''}}
+  if(!got.length){toast(lastErr||'Could not add that');return}
+  const items=[];const gap=mode==='jam'?24:20;
+  const sized=got.filter(o=>o.type!=='link').map(o=>{const maxW=mode==='present'?(many?480:960):o.type==='video'?640:480;const w=Math.max(1,o.w||400),h=Math.max(1,o.h||300);const dw=Math.min(w,maxW);return{o,w:dw,h:dw*h/w}});
+  const cols=Math.max(1,Math.ceil(Math.sqrt(sized.length*1.5)));const rows=[];for(let i=0;i<sized.length;i+=cols)rows.push(sized.slice(i,i+cols));
+  const rowW=r=>r.reduce((a,b)=>a+b.w,0)+gap*(r.length-1),rowH=r=>Math.max(...r.map(b=>b.h));
+  const totH=rows.reduce((a,r)=>a+rowH(r),0)+gap*Math.max(0,rows.length-1);let y=at.y-totH/2;
+  for(const r of rows){let x=at.x-rowW(r)/2;const rh=rowH(r);for(const b of r){const {live:lv,...o}=b.o;if(lv)live++;items.push({id:uid(),...o,x,y:y+(rh-b.h)/2,w:b.w,h:b.h});x+=b.w+gap}y+=rh+gap}
+  for(const o of got.filter(o=>o.type==='link')){const url=safeUrl(o.url);if(url==='about:blank')continue;items.push({id:uid(),type:'link',url,title:'',x:at.x-170,y:y,w:340,h:92});y+=92+gap}
+  if(!items.length){toast(lastErr||'Could not add that');return}
+  snapshot();ctx.items.push(...items);sel=new Set(items.map(i=>i.id));setTool('select');save();render();
+  const msg=[];if(bad)msg.push(`${bad} couldn't be added${lastErr?' ('+lastErr+')':''}`);if(live)msg.push(live>1?`${live} load from the web (those sites don't allow saving a copy)`:"It loads from the web (that site doesn't allow saving a copy)");
+  toast(msg.length?msg.join('. '):many?`Added ${items.length} items`:items[0].type==='video'?'Video added. Press play, or double-click it':items[0].type==='link'?'Link added':'Image added')}
+function addImageFile(f,at){if(f)return placeMedia([{file:f}],at)}
 
 /* ---------- videos ----------
    A video item plays right on the board. Its file is stored like an image (original bytes, 'assets/<sha1>.mp4'), and
@@ -2162,10 +2230,7 @@ function probeVideo(url){return new Promise((res,rej)=>{
     const d=isFinite(v.duration)?v.duration:0;res({w:v.videoWidth,h:v.videoHeight,dur:d,poster});v.removeAttribute('src');v.load()};
   v.src=url})}
 async function readVideo(f){const src=await storeAsset(f,f.name||('video.'+(TYPE_EXT[f.type]||'mp4')));return{src,meta:await probeVideo(await loadAsset(src.slice(7)))}}
-async function addVideoFile(f,at){if(!f)return;toast('Adding video…');let r;try{r=await readVideo(f)}catch(e){toast(e.message||'Could not read that video');return}
-  const {src,meta}=r;const maxW=mode==='present'?960:640;const dw=Math.min(meta.w,maxW),dh=dw*meta.h/meta.w;snapshot();
-  const it={id:uid(),type:'video',x:at.x-dw/2,y:at.y-dh/2,w:dw,h:dh,src,vw:meta.w,vh:meta.h};if(meta.poster)it.poster=meta.poster;if(meta.dur)it.dur=Math.round(meta.dur*100)/100;
-  ctx.items.push(it);sel=new Set([it.id]);setTool('select');save();render();toast('Video added. Press play, or double-click it')}
+function addVideoFile(f,at){if(f)return placeMedia([{file:f}],at)}
 function replaceVideo(it){const inp=document.createElement('input');inp.type='file';inp.accept='video/*,.mp4,.m4v,.webm,.mov,.ogv,.mkv';
   inp.onchange=async()=>{const f=inp.files[0];if(!f)return;toast('Replacing video…');let r;try{r=await readVideo(f)}catch(e){toast(e.message||'Could not read that video');return}
     edit(()=>{const {src,meta}=r;it.src=src;it.vw=meta.w;it.vh=meta.h;if(meta.poster)it.poster=meta.poster;else delete it.poster;if(meta.dur)it.dur=Math.round(meta.dur*100)/100;it.h=it.w*meta.h/meta.w})};inp.click()}
