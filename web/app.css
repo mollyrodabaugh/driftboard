@@ -296,3 +296,5 @@ body:not(.native) .only-native{display:none!important}
 #proto .pscroll{scrollbar-width:thin;overscroll-behavior:contain}
 #proto .ppin{pointer-events:none}#proto .ppin [data-id]{pointer-events:auto}
 #proto.hints .phot,#proto.flash .phot{opacity:1}
+/* dropping files or web images onto a board (1.16) */
+body.dropping #stage{outline:3px dashed #3b6df0;outline-offset:-6px}
