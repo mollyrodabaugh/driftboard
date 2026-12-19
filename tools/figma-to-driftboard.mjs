@@ -54,6 +54,16 @@ async function api(p, tries = 6) {
   }
   throw new Error('gave up after retries: ' + p);
 }
+// an item that came with no size takes it from its rendered PNG (exported at `scale`)
+// recenter: the item holds the node's layout box; the render adds a margin (shadow), so grow it around the centre
+function sizeFromRender(item, buf, scale, recenter) {
+  if (item.w > 0 && item.h > 0 && !recenter) return;
+  if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf.length > 24)) return;
+  const W = buf.readUInt32BE(16), H = buf.readUInt32BE(20); if (!W || !H) return;
+  const w = R(W / scale), h = R(H / scale);
+  if (recenter && item.w > 0 && item.h > 0) { item.x = R(item.x - (w - item.w) / 2); item.y = R(item.y - (h - item.h) / 2); }
+  item.w = w; item.h = h;
+}
 async function fetchBytes(url) {
   for (let i = 0; i < 4; i++) {
     try { const r = await fetch(url); if (r.ok) return { buf: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || '' }; }
@@ -154,6 +164,8 @@ function radiiOf(n, o) {
   if (r) o.r = R(r);
 }
 const BLEND = { MULTIPLY: 'multiply', SCREEN: 'screen', OVERLAY: 'overlay', DARKEN: 'darken', LIGHTEN: 'lighten', COLOR_DODGE: 'color-dodge', COLOR_BURN: 'color-burn', HARD_LIGHT: 'hard-light', SOFT_LIGHT: 'soft-light', DIFFERENCE: 'difference', EXCLUSION: 'exclusion', HUE: 'hue', SATURATION: 'saturation', COLOR: 'color', LUMINOSITY: 'luminosity' };
+// REST reports a cropped image fill as scaleMode STRETCH with an imageTransform (the plugin API calls it CROP)
+const isCrop = im => !!im && (im.scaleMode === 'CROP' || (im.scaleMode === 'STRETCH' && !!im.imageTransform));
 // crop region of the source image (0-1 fractions) from a CROP fill's imageTransform; null if rotated/skewed
 function cropOf(im) {
   const t = im.imageTransform; if (!t) return null;
@@ -174,7 +186,7 @@ function needsRedo(doc) {
     if (n.blendMode && BLEND[n.blendMode]) hit = true;
     const rr = n.rectangleCornerRadii; if (Array.isArray(rr) && new Set(rr).size > 1) hit = true;
     const im = vis(n.fills).find(p => p.type === 'IMAGE');
-    if (im && (n.type === 'ELLIPSE' || im.scaleMode === 'CROP' || (n.type !== 'RECTANGLE' && (n.cornerRadius || rr)))) hit = true;
+    if (im && (n.type === 'ELLIPSE' || isCrop(im) || (n.type !== 'RECTANGLE' && (n.cornerRadius || rr)))) hit = true;
     const kids = n.children || [];
     if (n.clipsContent && n.absoluteBoundingBox) { const b = n.absoluteBoundingBox; if (kids.some(k => { const c = k.absoluteBoundingBox; return c && (c.x < b.x - 0.5 || c.y < b.y - 0.5 || c.x + c.width > b.x + b.width + 0.5 || c.y + c.height > b.y + b.height + 0.5); })) hit = true; }
     let sawNonFrame = false;
@@ -194,6 +206,8 @@ function noSoftWraps(o, lhPx) {
 }
 // FigJam stickies and shapes: REST omits their text style; sizes come from a Plugin API scan (all were Inter Medium, 150%, -1.1%)
 let VARS = {}; try { VARS = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'variables.patch.json'), 'utf8')); } catch { } // {fileKey: {variableId: 'Collection/name'}} read with the plugin API (the REST variables API needs Enterprise)
+// embeds and link previews come from REST with no geometry: tools/embeds.patch.json = { fileKey: { nodeId: [x, y, w, h] } } (absolute canvas bounds, read via the plugin API)
+let EMBEDS = {}; try { EMBEDS = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'embeds.patch.json'), 'utf8')); } catch { }
 let FJTEXT = {}; try { FJTEXT = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'figjam-text.patch.json'), 'utf8')); } catch { }
 function figjamText(fileKey, n, o) {
   if (n.style && n.style.fontFamily) return;
@@ -284,7 +298,11 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
     return m.id;
   };
   // exported renders cover the node's render bounds (strokes, shadows, rotation included), so place them there exactly
-  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds; const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : bb(n), n); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
+  // REST can send embeds and link previews with empty bounds: fall back to size + transform (a page child's transform is absolute), then to the PNG's own size (see sizeFromRender)
+  const geomOf = n => { const t = n.relativeTransform, sz = n.size; if (!t || !sz || !(sz.x > 0 && sz.y > 0)) return null; const p = ctx.parentOf && ctx.parentOf.get(n.id); const pb = p && p.absoluteBoundingBox; return { x: t[0][2] + (pb ? pb.x : 0), y: t[1][2] + (pb ? pb.y : 0), width: sz.x, height: sz.y }; };
+  const patched = n => { const g = EMBEDS[fileKey] && EMBEDS[fileKey][n.id]; return g ? { x: g[0], y: g[1], width: g[2], height: g[3] } : null; };
+  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds, b0 = bb(n); const pg = !(b0.width > 0 && b0.height > 0) && !(rb && rb.width > 0) ? patched(n) : null;
+    const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : b0.width > 0 && b0.height > 0 ? b0 : (pg || geomOf(n) || b0), n); if (pg) ctx.recenter.add(o); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
   // a custom shape as an editable vector: fill geometry painted with the fill, outlined stroke geometry painted with the stroke colour.
   // Returns the item, or null when it needs a rendered image (image/multiple/angular fills, gradient strokes, inner shadows...).
   const vectorItem = n => {
@@ -390,9 +408,9 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         if (hard) { items.push(o); items.pop(); raster(n, 'inner shadows, masks and unusual fills became images', 'png'); return; }
         items.push(o); return;
       }
-      if (im && !frameLike && !isRotated(n) && !(im.rotation) && (im.scaleMode === 'FILL' || im.scaleMode === 'FIT' || im.scaleMode === 'STRETCH' || (im.scaleMode === 'CROP' && (!im.imageTransform || cropOf(im) || true)))) {
-        const crop = im.scaleMode === 'CROP' ? cropOf(im) : null;
-        if (im.scaleMode === 'CROP' && im.imageTransform && !crop && !(Math.abs(im.imageTransform[0][0] - 1) < 0.001 && Math.abs(im.imageTransform[1][1] - 1) < 0.001)) { raster(n, 'rotated image crops were baked as rendered'); return; }
+      if (im && !frameLike && !isRotated(n) && !(im.rotation) && (im.scaleMode === 'FILL' || im.scaleMode === 'FIT' || im.scaleMode === 'STRETCH' || isCrop(im))) {
+        const crop = isCrop(im) ? cropOf(im) : null;
+        if (isCrop(im) && im.imageTransform && !crop && !(Math.abs(im.imageTransform[0][0] - 1) < 0.001 && Math.abs(im.imageTransform[1][1] - 1) < 0.001)) { raster(n, 'rotated image crops were baked as rendered'); return; }
         const o = mk('image', box, n); o.src = null;
         if (crop) o.crop = crop; else if (im.scaleMode === 'FILL') o.fit = 'cover'; else if (im.scaleMode === 'FIT') o.fit = 'contain';
         if (T === 'ELLIPSE') o.shape = 'ellipse'; else radiiOf(n, o);
@@ -413,7 +431,7 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         if (n.clipsContent) o.clip = true;
         items.push(o);
         if (im) { const saved = st.parent; st.parent = o.id; const u = mk('image', box, null); st.parent = saved; u.id = o.id + '_fill'; u.src = null; delete u.blend;
-          const crop = im.scaleMode === 'CROP' ? cropOf(im) : null; if (crop) u.crop = crop; else if (im.scaleMode === 'FIT') u.fit = 'contain'; else if (im.scaleMode !== 'STRETCH') u.fit = 'cover';
+          const crop = isCrop(im) ? cropOf(im) : null; if (crop) u.crop = crop; else if (im.scaleMode === 'FIT') u.fit = 'contain'; else if (im.scaleMode !== 'STRETCH') u.fit = 'cover';
           if (o.radii) u.radii = o.radii; else if (o.r) u.r = o.r; ctx.images.push({ ref: im.imageRef, item: u }); items.push(u); }
         kids(n, o.id); return;
       }
@@ -625,7 +643,7 @@ async function convertFile(f, folderId, dir) {
   const kind = /slides/.test(editor) ? 'present' : /figjam|whiteboard/.test(editor) ? 'jam' : 'design';
   const notes = {};
   let n = 0;
-  const ctx = { dir, fileKey: f.key, kind, nodes: new Map(), parentOf, images: [], rasters: [], raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
+  const ctx = { dir, fileKey: f.key, kind, nodes: new Map(), parentOf, images: [], rasters: [], recenter: new Set(), raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
   const outFiles = [];
   const pages = (doc.document.children || []).filter(p => (p.children || []).length);
   const updated = Date.parse(doc.lastModified) || Date.now();
@@ -685,7 +703,7 @@ async function convertFile(f, folderId, dir) {
       let urls = {};
       try { urls = (await api(`/v1/images/${f.key}?ids=${encodeURIComponent(chunk.map(c => c.nodeId).join(','))}&format=${fmt}${q}`)).images || {}; }
       catch (e) { log('  export failed: ' + e.message); }
-      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) ctx.raw.push({ item: r.item, got }); else ctx.note('some items could not be rendered'); }
+      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) { if (fmt === 'png') sizeFromRender(r.item, got.buf, 4, ctx.recenter.has(r.item)); ctx.raw.push({ item: r.item, got }); } else ctx.note('some items could not be rendered'); }
     }
   }
   // save every image at its original resolution as a separate file next to the board
@@ -702,7 +720,7 @@ async function thumbFile(f, folderId, why, dir) {
   let src = null;
   try { const meta = await api(`/v1/files/${f.key}/meta`); const u = meta.file?.thumbnail_url || meta.thumbnail_url; if (u) { const g = await fetchBytes(u); if (g) src = saveAsset(dir, g); } } catch { }
   const items = [{ id: 'fg' + f.key + '_t', type: 'text', x: 0, y: -80, w: 900, h: 40, fs: 28, bold: true, ink: '#1f1d1a', text: f.name }, { id: 'fg' + f.key + '_l', type: 'text', x: 0, y: -36, w: 900, h: 24, fs: 16, ink: '#5b5750', text: `${why}. Original: ${f.link}` }];
-  if (src) items.push({ id: 'fg' + f.key + '_i', type: 'image', x: 0, y: 0, w: 800, h: 600, src });
+  if (src) items.push({ id: 'fg' + f.key + '_i', type: 'image', x: 0, y: 0, w: 800, h: 600, fit: 'contain', src }); // thumbnails come in any shape: show all of it, never stretched
   return { files: [{ id: 'fg' + f.key, kind: 'jam', name: f.name, folder: folderId, updated: Date.now(), view: null, items }], notes: { [why]: 1 }, kind: 'jam' };
 }
 
