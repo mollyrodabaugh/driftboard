@@ -54,6 +54,13 @@ async function api(p, tries = 6) {
   }
   throw new Error('gave up after retries: ' + p);
 }
+// an item that came with no size takes it from its rendered PNG (exported at `scale`)
+function sizeFromRender(item, buf, scale) {
+  if (item.w > 0 && item.h > 0) return;
+  if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf.length > 24)) return;
+  const W = buf.readUInt32BE(16), H = buf.readUInt32BE(20); if (!W || !H) return;
+  item.w = R(W / scale); item.h = R(H / scale);
+}
 async function fetchBytes(url) {
   for (let i = 0; i < 4; i++) {
     try { const r = await fetch(url); if (r.ok) return { buf: Buffer.from(await r.arrayBuffer()), mime: r.headers.get('content-type') || '' }; }
@@ -286,7 +293,9 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
     return m.id;
   };
   // exported renders cover the node's render bounds (strokes, shadows, rotation included), so place them there exactly
-  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds; const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : bb(n), n); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
+  // REST can send embeds and link previews with empty bounds: fall back to size + transform (a page child's transform is absolute), then to the PNG's own size (see sizeFromRender)
+  const geomOf = n => { const t = n.relativeTransform, sz = n.size; if (!t || !sz || !(sz.x > 0 && sz.y > 0)) return null; const p = ctx.parentOf && ctx.parentOf.get(n.id); const pb = p && p.absoluteBoundingBox; return { x: t[0][2] + (pb ? pb.x : 0), y: t[1][2] + (pb ? pb.y : 0), width: sz.x, height: sz.y }; };
+  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds, b0 = bb(n); const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : b0.width > 0 && b0.height > 0 ? b0 : (geomOf(n) || b0), n); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
   // a custom shape as an editable vector: fill geometry painted with the fill, outlined stroke geometry painted with the stroke colour.
   // Returns the item, or null when it needs a rendered image (image/multiple/angular fills, gradient strokes, inner shadows...).
   const vectorItem = n => {
@@ -687,7 +696,7 @@ async function convertFile(f, folderId, dir) {
       let urls = {};
       try { urls = (await api(`/v1/images/${f.key}?ids=${encodeURIComponent(chunk.map(c => c.nodeId).join(','))}&format=${fmt}${q}`)).images || {}; }
       catch (e) { log('  export failed: ' + e.message); }
-      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) ctx.raw.push({ item: r.item, got }); else ctx.note('some items could not be rendered'); }
+      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) { if (fmt === 'png') sizeFromRender(r.item, got.buf, 4); ctx.raw.push({ item: r.item, got }); } else ctx.note('some items could not be rendered'); }
     }
   }
   // save every image at its original resolution as a separate file next to the board
