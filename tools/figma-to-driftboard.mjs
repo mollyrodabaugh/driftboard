@@ -720,7 +720,7 @@ async function thumbFile(f, folderId, why, dir) {
   let src = null;
   try { const meta = await api(`/v1/files/${f.key}/meta`); const u = meta.file?.thumbnail_url || meta.thumbnail_url; if (u) { const g = await fetchBytes(u); if (g) src = saveAsset(dir, g); } } catch { }
   const items = [{ id: 'fg' + f.key + '_t', type: 'text', x: 0, y: -80, w: 900, h: 40, fs: 28, bold: true, ink: '#1f1d1a', text: f.name }, { id: 'fg' + f.key + '_l', type: 'text', x: 0, y: -36, w: 900, h: 24, fs: 16, ink: '#5b5750', text: `${why}. Original: ${f.link}` }];
-  if (src) items.push({ id: 'fg' + f.key + '_i', type: 'image', x: 0, y: 0, w: 800, h: 600, src });
+  if (src) items.push({ id: 'fg' + f.key + '_i', type: 'image', x: 0, y: 0, w: 800, h: 600, fit: 'contain', src }); // thumbnails come in any shape: show all of it, never stretched
   return { files: [{ id: 'fg' + f.key, kind: 'jam', name: f.name, folder: folderId, updated: Date.now(), view: null, items }], notes: { [why]: 1 }, kind: 'jam' };
 }
 
