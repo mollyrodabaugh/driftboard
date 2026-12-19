@@ -55,11 +55,14 @@ async function api(p, tries = 6) {
   throw new Error('gave up after retries: ' + p);
 }
 // an item that came with no size takes it from its rendered PNG (exported at `scale`)
-function sizeFromRender(item, buf, scale) {
-  if (item.w > 0 && item.h > 0) return;
+// recenter: the item holds the node's layout box; the render adds a margin (shadow), so grow it around the centre
+function sizeFromRender(item, buf, scale, recenter) {
+  if (item.w > 0 && item.h > 0 && !recenter) return;
   if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf.length > 24)) return;
   const W = buf.readUInt32BE(16), H = buf.readUInt32BE(20); if (!W || !H) return;
-  item.w = R(W / scale); item.h = R(H / scale);
+  const w = R(W / scale), h = R(H / scale);
+  if (recenter && item.w > 0 && item.h > 0) { item.x = R(item.x - (w - item.w) / 2); item.y = R(item.y - (h - item.h) / 2); }
+  item.w = w; item.h = h;
 }
 async function fetchBytes(url) {
   for (let i = 0; i < 4; i++) {
@@ -203,6 +206,8 @@ function noSoftWraps(o, lhPx) {
 }
 // FigJam stickies and shapes: REST omits their text style; sizes come from a Plugin API scan (all were Inter Medium, 150%, -1.1%)
 let VARS = {}; try { VARS = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'variables.patch.json'), 'utf8')); } catch { } // {fileKey: {variableId: 'Collection/name'}} read with the plugin API (the REST variables API needs Enterprise)
+// embeds and link previews come from REST with no geometry: tools/embeds.patch.json = { fileKey: { nodeId: [x, y, w, h] } } (absolute canvas bounds, read via the plugin API)
+let EMBEDS = {}; try { EMBEDS = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'embeds.patch.json'), 'utf8')); } catch { }
 let FJTEXT = {}; try { FJTEXT = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), 'figjam-text.patch.json'), 'utf8')); } catch { }
 function figjamText(fileKey, n, o) {
   if (n.style && n.style.fontFamily) return;
@@ -295,7 +300,9 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
   // exported renders cover the node's render bounds (strokes, shadows, rotation included), so place them there exactly
   // REST can send embeds and link previews with empty bounds: fall back to size + transform (a page child's transform is absolute), then to the PNG's own size (see sizeFromRender)
   const geomOf = n => { const t = n.relativeTransform, sz = n.size; if (!t || !sz || !(sz.x > 0 && sz.y > 0)) return null; const p = ctx.parentOf && ctx.parentOf.get(n.id); const pb = p && p.absoluteBoundingBox; return { x: t[0][2] + (pb ? pb.x : 0), y: t[1][2] + (pb ? pb.y : 0), width: sz.x, height: sz.y }; };
-  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds, b0 = bb(n); const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : b0.width > 0 && b0.height > 0 ? b0 : (geomOf(n) || b0), n); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
+  const patched = n => { const g = EMBEDS[fileKey] && EMBEDS[fileKey][n.id]; return g ? { x: g[0], y: g[1], width: g[2], height: g[3] } : null; };
+  const raster = (n, why, fmt) => { const rb = n.absoluteRenderBounds, b0 = bb(n); const pg = !(b0.width > 0 && b0.height > 0) && !(rb && rb.width > 0) ? patched(n) : null;
+    const o = mk('image', rb && rb.width > 0 && rb.height > 0 ? rb : b0.width > 0 && b0.height > 0 ? b0 : (pg || geomOf(n) || b0), n); if (pg) ctx.recenter.add(o); if (rb) delete o.rot; delete o.flipX; /* the render is already rotated and mirrored */ o.src = null; ctx.rasters.push({ nodeId: n.id, item: o, fmt: fmt || 'png' }); ctx.note(why); items.push(o); };
   // a custom shape as an editable vector: fill geometry painted with the fill, outlined stroke geometry painted with the stroke colour.
   // Returns the item, or null when it needs a rendered image (image/multiple/angular fills, gradient strokes, inner shadows...).
   const vectorItem = n => {
@@ -636,7 +643,7 @@ async function convertFile(f, folderId, dir) {
   const kind = /slides/.test(editor) ? 'present' : /figjam|whiteboard/.test(editor) ? 'jam' : 'design';
   const notes = {};
   let n = 0;
-  const ctx = { dir, fileKey: f.key, kind, nodes: new Map(), parentOf, images: [], rasters: [], raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
+  const ctx = { dir, fileKey: f.key, kind, nodes: new Map(), parentOf, images: [], rasters: [], recenter: new Set(), raw: [], connectors: [], note: s => notes[s] = (notes[s] || 0) + 1, nextId: () => 'gen' + (n++) };
   const outFiles = [];
   const pages = (doc.document.children || []).filter(p => (p.children || []).length);
   const updated = Date.parse(doc.lastModified) || Date.now();
@@ -696,7 +703,7 @@ async function convertFile(f, folderId, dir) {
       let urls = {};
       try { urls = (await api(`/v1/images/${f.key}?ids=${encodeURIComponent(chunk.map(c => c.nodeId).join(','))}&format=${fmt}${q}`)).images || {}; }
       catch (e) { log('  export failed: ' + e.message); }
-      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) { if (fmt === 'png') sizeFromRender(r.item, got.buf, 4); ctx.raw.push({ item: r.item, got }); } else ctx.note('some items could not be rendered'); }
+      for (const r of chunk) { const u = urls[r.nodeId]; const got = u ? await fetchBytes(u) : null; if (got) { if (fmt === 'png') sizeFromRender(r.item, got.buf, 4, ctx.recenter.has(r.item)); ctx.raw.push({ item: r.item, got }); } else ctx.note('some items could not be rendered'); }
     }
   }
   // save every image at its original resolution as a separate file next to the board
