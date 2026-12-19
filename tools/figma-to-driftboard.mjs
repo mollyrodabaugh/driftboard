@@ -154,6 +154,8 @@ function radiiOf(n, o) {
   if (r) o.r = R(r);
 }
 const BLEND = { MULTIPLY: 'multiply', SCREEN: 'screen', OVERLAY: 'overlay', DARKEN: 'darken', LIGHTEN: 'lighten', COLOR_DODGE: 'color-dodge', COLOR_BURN: 'color-burn', HARD_LIGHT: 'hard-light', SOFT_LIGHT: 'soft-light', DIFFERENCE: 'difference', EXCLUSION: 'exclusion', HUE: 'hue', SATURATION: 'saturation', COLOR: 'color', LUMINOSITY: 'luminosity' };
+// REST reports a cropped image fill as scaleMode STRETCH with an imageTransform (the plugin API calls it CROP)
+const isCrop = im => !!im && (im.scaleMode === 'CROP' || (im.scaleMode === 'STRETCH' && !!im.imageTransform));
 // crop region of the source image (0-1 fractions) from a CROP fill's imageTransform; null if rotated/skewed
 function cropOf(im) {
   const t = im.imageTransform; if (!t) return null;
@@ -174,7 +176,7 @@ function needsRedo(doc) {
     if (n.blendMode && BLEND[n.blendMode]) hit = true;
     const rr = n.rectangleCornerRadii; if (Array.isArray(rr) && new Set(rr).size > 1) hit = true;
     const im = vis(n.fills).find(p => p.type === 'IMAGE');
-    if (im && (n.type === 'ELLIPSE' || im.scaleMode === 'CROP' || (n.type !== 'RECTANGLE' && (n.cornerRadius || rr)))) hit = true;
+    if (im && (n.type === 'ELLIPSE' || isCrop(im) || (n.type !== 'RECTANGLE' && (n.cornerRadius || rr)))) hit = true;
     const kids = n.children || [];
     if (n.clipsContent && n.absoluteBoundingBox) { const b = n.absoluteBoundingBox; if (kids.some(k => { const c = k.absoluteBoundingBox; return c && (c.x < b.x - 0.5 || c.y < b.y - 0.5 || c.x + c.width > b.x + b.width + 0.5 || c.y + c.height > b.y + b.height + 0.5); })) hit = true; }
     let sawNonFrame = false;
@@ -390,9 +392,9 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         if (hard) { items.push(o); items.pop(); raster(n, 'inner shadows, masks and unusual fills became images', 'png'); return; }
         items.push(o); return;
       }
-      if (im && !frameLike && !isRotated(n) && !(im.rotation) && (im.scaleMode === 'FILL' || im.scaleMode === 'FIT' || im.scaleMode === 'STRETCH' || (im.scaleMode === 'CROP' && (!im.imageTransform || cropOf(im) || true)))) {
-        const crop = im.scaleMode === 'CROP' ? cropOf(im) : null;
-        if (im.scaleMode === 'CROP' && im.imageTransform && !crop && !(Math.abs(im.imageTransform[0][0] - 1) < 0.001 && Math.abs(im.imageTransform[1][1] - 1) < 0.001)) { raster(n, 'rotated image crops were baked as rendered'); return; }
+      if (im && !frameLike && !isRotated(n) && !(im.rotation) && (im.scaleMode === 'FILL' || im.scaleMode === 'FIT' || im.scaleMode === 'STRETCH' || isCrop(im))) {
+        const crop = isCrop(im) ? cropOf(im) : null;
+        if (isCrop(im) && im.imageTransform && !crop && !(Math.abs(im.imageTransform[0][0] - 1) < 0.001 && Math.abs(im.imageTransform[1][1] - 1) < 0.001)) { raster(n, 'rotated image crops were baked as rendered'); return; }
         const o = mk('image', box, n); o.src = null;
         if (crop) o.crop = crop; else if (im.scaleMode === 'FILL') o.fit = 'cover'; else if (im.scaleMode === 'FIT') o.fit = 'contain';
         if (T === 'ELLIPSE') o.shape = 'ellipse'; else radiiOf(n, o);
@@ -413,7 +415,7 @@ function convertNodes(roots, ctx, origin = { x: 0, y: 0 }) {
         if (n.clipsContent) o.clip = true;
         items.push(o);
         if (im) { const saved = st.parent; st.parent = o.id; const u = mk('image', box, null); st.parent = saved; u.id = o.id + '_fill'; u.src = null; delete u.blend;
-          const crop = im.scaleMode === 'CROP' ? cropOf(im) : null; if (crop) u.crop = crop; else if (im.scaleMode === 'FIT') u.fit = 'contain'; else if (im.scaleMode !== 'STRETCH') u.fit = 'cover';
+          const crop = isCrop(im) ? cropOf(im) : null; if (crop) u.crop = crop; else if (im.scaleMode === 'FIT') u.fit = 'contain'; else if (im.scaleMode !== 'STRETCH') u.fit = 'cover';
           if (o.radii) u.radii = o.radii; else if (o.r) u.r = o.r; ctx.images.push({ ref: im.imageRef, item: u }); items.push(u); }
         kids(n, o.id); return;
       }
