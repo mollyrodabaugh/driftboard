@@ -2389,11 +2389,11 @@ function ago(t){const s=(Date.now()-t)/1000;if(s<60)return'just now';if(s<3600)r
 function renderHome(){
   // sidebar
   let h=`<div class="brand"><img src="icons/icon-192.png" alt="">Driftboard</div>`;
-  const nav=(k,label,dot)=>`<button class="nav ${homeView.filter===k&&(k==='recent'||homeView.folder===null)?'on':''}" data-nav="${k}">${dot?`<span class="dot k-${dot}"></span>`:''}${label}</button>`;
+  const nav=(k,label,dot)=>`<button class="nav ${homeView.filter===k&&(k==='recent'||homeView.folder===null)?'on':''}" data-nav="${k}"${k==='all'?' data-droptop':''}>${dot?`<span class="dot k-${dot}"></span>`:''}${label}</button>`;
   h+=nav('recent','🕘 Recent')+nav('all','⌂ All files')+nav('jam','Jams','jam')+nav('design','Designs','design')+nav('present','Decks','present');
-  h+=`<div class="navh">Folders <button data-newfolder="" title="New folder">＋</button></div><div class="tree">`;
-  const walk=(pid,d)=>{for(const f of subfolders(pid)){h+=`<button class="nav ${homeView.folder===f.id&&homeView.filter!=='recent'?'on':''}" data-folder="${f.id}" style="--d:${d}">📁 <span style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</span></button>`;walk(f.id,d+1)}};
-  walk(null,0);if(!S.folders.length)h+=`<div class="emptyhome" style="padding:4px 10px;font-size:13px">No folders yet</div>`;
+  h+=`<div class="navh" data-droptop>Folders <button data-newfolder="" title="New folder">＋</button></div><div class="tree" data-droptop>`;
+  const walk=(pid,d)=>{for(const f of subfolders(pid)){h+=`<button class="nav ${homeView.folder===f.id&&homeView.filter!=='recent'?'on':''}" data-folder="${f.id}" draggable="true" data-dragfolder="${f.id}" style="--d:${d}">📁 <span style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</span></button>`;walk(f.id,d+1)}};
+  walk(null,0);if(!S.folders.length)h+=`<div class="emptyhome" style="padding:4px 10px;font-size:13px">No folders yet</div>`;else h+=`<div class="treehint">Drag folders to nest them. Drop here for top level.</div>`;
   h+=`</div><div class="navh">Data</div><button class="nav" data-hact="import">Open files or backup…</button><button class="nav" data-hact="importdir">Import a folder…</button><button class="nav" data-hact="backup">Back up everything</button><button class="nav only-native" data-hact="libloc">Library location…</button>`;
   $('#homeSide').innerHTML=h;
   // main
@@ -2407,7 +2407,7 @@ function renderHome(){
   if(!recent)files=files.filter(f=>(f.folder||null)===homeView.folder);
   files.sort(recent||homeView.sort==='updated'?(a,b)=>b.updated-a.updated:(a,b)=>a.name.localeCompare(b.name));
   if(recent)files=files.slice(0,24);
-  if(!recent){const fs=subfolders(homeView.folder);if(fs.length){m+=`<div class="sect">Folders</div><div class="grid">`+fs.map(f=>`<div class="card folder" data-folder="${f.id}" data-dropfolder="${f.id}">${FOLDER_SVG}<div class="t"><b>${esc(f.name)}</b><small>${countIn(f.id)} item${countIn(f.id)===1?'':'s'}</small></div><button class="more" data-fmore="${f.id}" title="Folder options">⋯</button></div>`).join('')+'</div>'}}
+  if(!recent){const fs=subfolders(homeView.folder);if(fs.length){m+=`<div class="sect">Folders</div><div class="grid">`+fs.map(f=>`<div class="card folder" data-folder="${f.id}" data-dropfolder="${f.id}" draggable="true" data-dragfolder="${f.id}">${FOLDER_SVG}<div class="t"><b>${esc(f.name)}</b><small>${countIn(f.id)} item${countIn(f.id)===1?'':'s'}</small></div><button class="more" data-fmore="${f.id}" title="Folder options">⋯</button></div>`).join('')+'</div>'}}
   m+=`<div class="sect">${recent?'Recently edited':'Files'}${recent?'':` <select data-sort><option value="updated" ${homeView.sort==='updated'?'selected':''}>Last edited</option><option value="name" ${homeView.sort==='name'?'selected':''}>Name</option></select>`}</div>`;
   for(const id of [...homeSel])if(!S.files.some(f=>f.id===id))homeSel.delete(id);
   if(homeSel.size)m+=`<div class="selbar"><b>${homeSel.size} selected</b><button data-sact="all">Select all here</button><button data-sact="move">Move to folder…</button><button data-sact="download">Download</button><button data-sact="delete" class="danger">Delete</button><button data-sact="clear">Clear</button></div>`;
@@ -2435,15 +2435,24 @@ $('#home').addEventListener('change',e=>{if(e.target.matches('[data-sort]')){hom
 $('#home').addEventListener('contextmenu',e=>{const at={getBoundingClientRect:()=>({left:e.clientX,bottom:e.clientY,top:e.clientY,right:e.clientX})};const c=e.target.closest('[data-open]');const f=e.target.closest('.folder[data-folder],.tree [data-folder]');
   if(c){e.preventDefault();if(homeSel.size>1&&homeSel.has(c.dataset.open))selCtx(at);else fileCtx(c.dataset.open,at)}else if(f&&f.dataset.folder){e.preventDefault();folderCtx(f.dataset.folder,at)}});
 addEventListener('keydown',e=>{if(S.active!=='home'||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;if((e.key==='Delete'||e.key==='Backspace')&&homeSel.size){e.preventDefault();deleteFiles([...homeSel])}else if(e.key==='Escape'&&homeSel.size){homeSel.clear();renderHome()}else if((e.ctrlKey||e.metaKey)&&e.key==='a'&&homeShown.length){e.preventDefault();homeShown.forEach(id=>homeSel.add(id));renderHome()}});
-// drag a file card onto a folder (card or sidebar) to move it
-let dragId=null;
-$('#home').addEventListener('dragstart',e=>{const c=e.target.closest('[data-dragfile]');if(c){dragId=c.dataset.dragfile;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragId)}});
-$('#home').addEventListener('dragover',e=>{const d=e.target.closest('[data-dropfolder],.tree [data-folder],.crumbs [data-folder]');if(d&&dragId){e.preventDefault();document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'));d.classList.add('drop')}});
-$('#home').addEventListener('dragleave',e=>{const d=e.target.closest('.drop');if(d)d.classList.remove('drop')});
-$('#home').addEventListener('drop',e=>{const d=e.target.closest('[data-dropfolder],.tree [data-folder],.crumbs [data-folder]');if(d&&dragId){e.preventDefault();e.stopPropagation();const f=S.files.find(x=>x.id===dragId);const to=d.dataset.dropfolder||d.dataset.folder||null;if(f){f.folder=to;persist();toast('Moved to '+(to?folderById(to).name:'top level'))}dragId=null;renderHome();return}
+// drag a file card onto a folder (card or sidebar) to move it; drag a folder onto another folder to nest it, or onto "Folders"/the empty sidebar/"All files" to put it at the top level
+let dragId=null,dragFolder=null;
+function homeDropAt(e){const d=e.target.closest('[data-dropfolder],.tree [data-folder],.crumbs [data-folder],[data-droptop]');if(!d)return null;
+  const to=d.hasAttribute('data-droptop')?null:(d.dataset.dropfolder||d.dataset.folder||null);
+  if(dragFolder){if(to&&isInside(to,dragFolder))return null;if((folderById(dragFolder)?.parent||null)===to)return null}
+  return{d,to}}
+function clearDrop(){document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))}
+$('#home').addEventListener('dragstart',e=>{const fo=e.target.closest('[data-dragfolder]');if(fo){dragFolder=fo.dataset.dragfolder;dragId=null;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',folderById(dragFolder)?.name||'');$('#home').classList.add('dragfolder');return}
+  const c=e.target.closest('[data-dragfile]');if(c){dragId=c.dataset.dragfile;dragFolder=null;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',dragId)}});
+$('#home').addEventListener('dragover',e=>{if(!dragId&&!dragFolder)return;const t=homeDropAt(e);clearDrop();if(t){e.preventDefault();e.dataTransfer.dropEffect='move';t.d.classList.add('drop')}});
+$('#home').addEventListener('dragleave',e=>{const d=e.target.closest('.drop');if(d&&!d.contains(e.relatedTarget))d.classList.remove('drop')});
+$('#home').addEventListener('drop',e=>{if(dragId||dragFolder){const t=homeDropAt(e);if(t){e.preventDefault();e.stopPropagation();
+    if(dragFolder){const fo=folderById(dragFolder);if(fo){fo.parent=t.to;persist();toast(`Moved “${fo.name}” to `+(t.to?'“'+folderById(t.to).name+'”':'top level'))}}
+    else{const f=S.files.find(x=>x.id===dragId);if(f){f.folder=t.to;persist();toast('Moved to '+(t.to?folderById(t.to).name:'top level'))}}}
+    dragId=dragFolder=null;$('#home').classList.remove('dragfolder');clearDrop();renderHome();return}
   const all=[...(e.dataTransfer?.files||[])];if(all.some(f=>/\.(json|zip)$/i.test(f.name))){e.preventDefault();importFiles(all)}});
 $('#home').addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files'))e.preventDefault()});
-$('#home').addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'))});
+$('#home').addEventListener('dragend',()=>{dragId=dragFolder=null;$('#home').classList.remove('dragfolder');clearDrop()});
 
 // In-app text prompt. window.prompt() does nothing in the desktop (Electron) app, so every name/link question goes through this.
 function ask(label,def=''){return new Promise(res=>{const ov=document.createElement('div');ov.className='askOv';
