@@ -49,9 +49,9 @@ const MODE_TOOLS={
 const KEYMAP={p:'path',w:'washi',e:'eraser',k:'link',x:'section',v:'select',h:'hand',f:'frame',s:'sticky',n:'sticky',r:'rect',o:'ellipse',d:'diamond',t:'text',b:'pen',l:'connector'};
 const KIND_LABEL={jam:['Boards','New board','Untitled board'],design:['Design files','New design file','Untitled design'],present:['Decks','New deck','Untitled deck']};
 const HELP={
-  jam:'Drag empty space to pan (or hold Space, or use two fingers). Pinch or Ctrl/⌘+scroll to zoom. Double-click empty space for a sticky. Double-click or double-tap anything to edit its text. Sections (X) group things: drag a section by its name tab and everything inside moves with it; pick its colour below. Group: Ctrl/⌘+G (Shift to ungroup). Lock: Ctrl/⌘+Shift+L. Ctrl/⌘+\' toggles the dot grid. Paste a web address to make a link card. Keys: V select, H hand, X section, B pen, Shift+B highlighter, W washi tape, E eraser, K link, S sticky, R rect, O ellipse, D diamond, T text, L connector, ⌘D duplicate, Delete removes.',
-  design:'Prototype: switch the right panel to Prototype (Shift+E), select a layer and drag its blue ⊕ onto a frame to link them, then press ▶ Play (Ctrl/⌘+Enter). Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
-  present:'Each slide is 1920×1080. Add slides in the left panel. Press Present (or P) to play full screen; use arrow keys, click or swipe to move between slides, Esc to stop. Export the deck as a PDF from the menu.',
+  jam:'Drag empty space to pan (or hold Space, or use two fingers). Pinch or Ctrl/⌘+scroll to zoom. Double-click empty space for a sticky. Double-click or double-tap anything to edit its text. Sections (X) group things: drag a section by its name tab and everything inside moves with it; pick its colour below. Group: Ctrl/⌘+G (Shift to ungroup). Lock: Ctrl/⌘+Shift+L. Ctrl/⌘+\' toggles the dot grid. Paste a web address to make a link card. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Keys: V select, H hand, X section, B pen, Shift+B highlighter, W washi tape, E eraser, K link, S sticky, R rect, O ellipse, D diamond, T text, L connector, ⌘D duplicate, Delete removes.',
+  design:'Prototype: switch the right panel to Prototype (Shift+E), select a layer and drag its blue ⊕ onto a frame to link them, then press ▶ Play (Ctrl/⌘+Enter). Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
+  present:'Each slide is 1920×1080. Add slides in the left panel. Press Present (or P) to play full screen; use arrow keys, click or swipe to move between slides, Esc to stop. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Export the deck as a PDF from the menu.',
 };
 
 /* ---------- storage ---------- */
@@ -868,6 +868,7 @@ function draw(){
   renderProps();renderSides();
 }
 function drawOverlay(){
+  drawCropGhost();
   let h='';
   // frame name labels
   const allFr=mode==='design'?ctx.items.filter(f=>f.type==='frame'):[];
@@ -1510,7 +1511,7 @@ function inspectorHTML(its){
     <div class="row"><label>Font</label><div class="fld"><button data-fontpick class="fontbtn" style="width:100%;justify-content:space-between;font-family:${esc(fontStack(t.font||''))}">${esc(fontLabel(t.font))} ▾</button></div></div>
     <div class="row"><label>Weight</label><div class="fld"><select data-weight>${WEIGHTS.map(([w,n])=>`<option value="${w}" ${(weightOf(t)||400)===w?'selected':''}>${n}</option>`).join('')}</select></div></div>
     <div class="btnrow"><button data-act="bold" class="${t.bold?'on':''}"><b>B</b></button><button data-act="italic" class="${t.italic?'on':''}"><i>I</i></button><div class="sep"></div><button data-act="ta-left">≡⇤</button><button data-act="ta-center">≡</button><button data-act="ta-right">⇥≡</button>${t.type!=='text'?`<div class="sep"></div><button data-act="va-top" title="Top">⤒</button><button data-act="va-middle" title="Middle">↕</button><button data-act="va-bottom" title="Bottom">⤓</button>`:''}</div></div>`}
-  if(its.some(i=>i.type==='image'))h+=`<div class="sec"><h5>Image</h5><div class="btnrow"><button data-act="fit">Toggle crop to fill</button></div></div>`;
+  if(its.some(i=>i.type==='image'))h+=`<div class="sec"><h5>Image</h5><div class="btnrow"><button data-act="fit">Toggle crop to fill</button></div><div class="empty" style="font-size:12px">Hold ${MOD==='⌘'?'⌘':'Ctrl'} and drag an edge or corner to crop. Hold it and drag the picture to slide it inside the crop.</div></div>`;
   h+=`<div class="sec"><h5>Arrange</h5><div class="btnrow"><button data-act="front" title="Bring to front">Front</button><button data-act="forward" title="Bring forward">↑</button><button data-act="backward" title="Send backward">↓</button><button data-act="back" title="Send to back">Back</button></div><div class="btnrow"><button data-act="dup">Duplicate</button><button data-act="del">Delete</button></div></div>`;
   return h}
 $('#right').addEventListener('click',e=>{const sp=e.target.closest('[data-stylepick]');if(sp){colorStyleMenu(sp,sp.dataset.stylepick);return}const tp=e.target.closest('[data-tstylepick]');if(tp){textStyleMenu(tp);return}
@@ -1637,6 +1638,70 @@ function snapTargets(exclude){const xs=[],ys=[];for(const i of ctx.items){if(exc
   if(mode==='present'){xs.push(0,SLIDE.w/2,SLIDE.w);ys.push(0,SLIDE.h/2,SLIDE.h)}for(const g of guidesOf()){if(g.x!=null)xs.push(g.x);else if(g.y!=null)ys.push(g.y)}return{xs,ys}}
 function snap1(vals,targets){const tol=6/view.z;let best=null;for(const v of vals)for(const t of targets){const d=t-v;if(Math.abs(d)<=tol&&(!best||Math.abs(d)<Math.abs(best.d)))best={d,t}}return best}
 
+/* ---------- cropping (Ctrl/⌘-drag) ----------
+   With one image selected, Ctrl/⌘-drag an edge or corner to crop it, or its middle to slide the picture inside the crop.
+   The picture never scales: only the box and `crop` change. Everything here works in the image's own space
+   (rotation and flips undone around its centre), so a drag follows the pointer however the image is turned. */
+const natSizes=new Map();
+function cropTarget(){if(sel.size!==1||tool!=='select'||editing)return null;const it=byId([...sel][0]);return it&&it.type==='image'&&!it.locked&&!it.hidden&&it.src?it:null}
+function boxFrame(it){const a=(+it.rot||0)*Math.PI/180;return{cx:it.x+it.w/2,cy:it.y+it.h/2,c:Math.cos(a),s:Math.sin(a),fx:it.flipX?-1:1,fy:it.flipY?-1:1}}
+function toLocal(f,p){const dx=p.x-f.cx,dy=p.y-f.cy;return{x:f.cx+(dx*f.c+dy*f.s)*f.fx,y:f.cy+(dy*f.c-dx*f.s)*f.fy}}
+function fromLocal(f,p){const dx=(p.x-f.cx)*f.fx,dy=(p.y-f.cy)*f.fy;return{x:f.cx+dx*f.c-dy*f.s,y:f.cy+dx*f.s+dy*f.c}}
+// which edges of the image are under the pointer: 'n', 'se', … ('' = the middle, null = outside)
+function cropHit(it,w){const p=toLocal(boxFrame(it),w),out=8/view.z,ix=Math.min(out,it.w/4),iy=Math.min(out,it.h/4);
+  const l=p.x-it.x,r=it.x+it.w-p.x,t=p.y-it.y,b=it.y+it.h-p.y;if(Math.min(l,r,t,b)<-out)return null;
+  return(t<=iy?'n':b<=iy?'s':'')+(l<=ix?'w':r<=ix?'e':'')}
+const flipHandle=(it,h)=>[...h].map(k=>it.flipX&&k==='e'?'w':it.flipX&&k==='w'?'e':it.flipY&&k==='n'?'s':it.flipY&&k==='s'?'n':k).join('');
+function cropCursor(it,h){if(!h)return'grab';const v={x:(h.includes('e')?1:h.includes('w')?-1:0)*(it.flipX?-1:1),y:(h.includes('s')?1:h.includes('n')?-1:0)*(it.flipY?-1:1)};
+  const a=Math.atan2(v.y,v.x)*180/Math.PI+(+it.rot||0);return['ew','nwse','ns','nesw'][((Math.round(a/45)%4)+4)%4]+'-resize'}
+// where the whole picture sits, in the image's own space; n = the picture's pixel size (only 'cover' and 'contain' need it)
+const needsNat=it=>!it.crop&&(it.fit==='cover'||it.fit==='contain');
+function picRect(it,n){const c=it.crop;if(c){const W=it.w/Math.max(1e-4,+c.w||1),H=it.h/Math.max(1e-4,+c.h||1);return{x:it.x-(+c.x||0)*W,y:it.y-(+c.y||0)*H,w:W,h:H}}
+  if(needsNat(it)&&n&&n.w&&n.h){const k=Math[it.fit==='cover'?'max':'min'](it.w/n.w,it.h/n.h),W=n.w*k,H=n.h*k;return{x:it.x+(it.w-W)/2,y:it.y+(it.h-H)/2,w:W,h:H}}
+  return{x:it.x,y:it.y,w:it.w,h:it.h}}
+// show the part `b` of the picture `pic`, both in the space of frame f
+function setCrop(it,f,pic,b){const c=fromLocal(f,{x:b.x+b.w/2,y:b.y+b.h/2});it.x=c.x-b.w/2;it.y=c.y-b.h/2;it.w=b.w;it.h=b.h;
+  const cr={x:(b.x-pic.x)/pic.w,y:(b.y-pic.y)/pic.h,w:b.w/pic.w,h:b.h/pic.h};
+  if(Math.abs(cr.x)<1e-6&&Math.abs(cr.y)<1e-6&&Math.abs(cr.w-1)<1e-6&&Math.abs(cr.h-1)<1e-6)delete it.crop;else it.crop=cr}
+function resetCrop(it){const pic=picRect(it);setCrop(it,boxFrame(it),pic,pic)}
+function cropDown(e,w){const it=cropTarget();if(!it)return false;const hd=e.target.dataset&&e.target.dataset.handle;
+  let h=cropHit(it,w);if(hd&&!h)h=it.rot?null:flipHandle(it,hd);if(h==null||(!h&&hitItem(e)!==it))return false;
+  const f=boxFrame(it),a=act={kind:'crop',h,it,f,start:{x:it.x,y:it.y,w:it.w,h:it.h},p0:toLocal(f,w),w0:w,pic:null,snap:snapOf(),moved:false,ctx};
+  const n=needsNat(it)?natSizes.get(it.src):{};if(n)a.pic=picRect(it,n);
+  else naturalSize(it).then(n=>{natSizes.set(it.src,n);if(ctx!==a.ctx||byId(it.id)!==it||a.off)return;a.pic=picRect(it,n);if(a.last){cropMove(a.last,a);if(a.done){guides=[];if(a.moved)save();render()}}}).catch(()=>toast('Could not read that image'));
+  stage.style.cursor=h?cropCursor(it,h):'grabbing';return true}
+function cropMove(e,a){const w=toW(e.clientX,e.clientY);
+  if(!a.moved&&!a.last&&Math.hypot(w.x-a.w0.x,w.y-a.w0.y)*view.z<3)return;
+  a.last={clientX:e.clientX,clientY:e.clientY,altKey:e.altKey};
+  if(!a.pic)return;
+  const {it,f,h,start:s,pic}=a;guides=[];
+  if(!a.moved){a.moved=true;H().h.push(a.snap);H().f=[];updUndo();
+    if(mode==='design')for(const [ax,ks] of [['w','ew'],['h','ns']])if([...ks].some(k=>h.includes(k))&&sizing(it,ax)==='fill')setSizing(it,ax,'fixed')}
+  const p=toLocal(f,w),dx=p.x-a.p0.x,dy=p.y-a.p0.y,cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+  if(!h){ // slide the picture, keeping the box filled
+    const x=cl(pic.x+dx,Math.min(s.x,s.x+s.w-pic.w),Math.max(s.x,s.x+s.w-pic.w)),y=cl(pic.y+dy,Math.min(s.y,s.y+s.h-pic.h),Math.max(s.y,s.y+s.h-pic.h));
+    setCrop(it,f,{...pic,x,y},s);render();return}
+  const alt=e.altKey,t=mode!=='jam'&&!it.rot&&!alt?a.targets||(a.targets=snapTargets(new Set([it.id]))):null;
+  // one axis: move an edge by d, never past the picture's own edge or the opposite side
+  const axis=(x,w0,px,pw,d,lo,ts,g,c,fl)=>{const min=Math.min(w0,mode==='jam'?20:2);let a0=x,a1=x+w0;const L=Math.min(px,a0),R=Math.max(px+pw,a1);let v=(lo?a0:a1)+d;
+    if(mode!=='jam'&&!it.rot){let wv=Math.round(c+(v-c)*fl);const sn=ts&&snap1([wv],ts);if(sn)wv=sn.t;v=c+(wv-c)*fl;if(sn&&v>=L&&v<=R)guides.push({[g]:sn.t})}
+    if(alt){const D=cl(lo?a0-v:v-a1,(min-w0)/2,Math.min(a0-L,R-a1));return[a0-D,w0+2*D]}
+    if(lo)a0=cl(v,L,a1-min);else a1=cl(v,a0+min,R);return[a0,a1-a0]};
+  const b={...s};
+  if(/[ew]/.test(h))[b.x,b.w]=axis(s.x,s.w,pic.x,pic.w,dx,h.includes('w'),t&&t.xs,'x',f.cx,f.fx);
+  if(/[ns]/.test(h))[b.y,b.h]=axis(s.y,s.h,pic.y,pic.h,dy,h.includes('n'),t&&t.ys,'y',f.cy,f.fy);
+  setCrop(it,f,pic,b);render()}
+// while cropping, the hidden part of the picture shows faintly around the box. One lasting <image>, so it doesn't flicker.
+let ghostImg=null;
+function drawCropGhost(){const g=$('#cropGhost'),it=act&&act.kind==='crop'&&act.pic?act.it:null;
+  if(!it){if(ghostImg){g.innerHTML='';ghostImg=null}return}
+  if(!ghostImg){g.innerHTML='<g><image preserveAspectRatio="none" opacity=".35"/><rect fill="none" stroke="#3b6df0" vector-effect="non-scaling-stroke" stroke-dasharray="4 3"/></g>';ghostImg=g.firstChild}
+  const r=picRect(it,natSizes.get(it.src)),f=boxFrame(it),href=srcOf(it.src,Math.max(r.w,r.h)*view.z*(devicePixelRatio||1));
+  g.setAttribute('transform',`translate(${view.x},${view.y}) scale(${view.z})`);
+  ghostImg.setAttribute('transform',`rotate(${+it.rot||0} ${f.cx} ${f.cy}) translate(${f.cx} ${f.cy}) scale(${f.fx} ${f.fy}) translate(${-f.cx} ${-f.cy})`);
+  for(const el of ghostImg.children)for(const [k,v] of [['x',r.x],['y',r.y],['width',r.w],['height',r.h]])el.setAttribute(k,v);
+  const im=ghostImg.firstChild;if(href&&im.getAttribute('href')!==href)im.setAttribute('href',href)}
+
 /* ---------- pointer handling ---------- */
 const ptrs=new Map();let act=null,marq=null,draft=null,pinch=null,space=false,lastTap={t:0,id:null};
 function hitItem(e){let t=e.target;if(t&&(!t.isConnected||t===stage)&&e.clientX!=null)t=document.elementFromPoint(e.clientX,e.clientY)||t;e={target:t};const g=t.closest&&t.closest('#world [data-id]');if(g)return byId(g.dataset.id);const fl=e.target.dataset&&e.target.dataset.flabel;return fl?byId(fl):null}
@@ -1648,6 +1713,7 @@ stage.addEventListener('pointerdown',e=>{
   stage.setPointerCapture(e.pointerId);stopZoom();
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){
+    if(act)act.off=true;
     if(act&&act.snap&&act.moved){ctx.items=fromSnap(act.snap);H().h.pop();updUndo()}
     act=null;marq=null;draft=null;guides=[];
     const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,view:{...view}};render();return}
@@ -1660,6 +1726,7 @@ stage.addEventListener('pointerdown',e=>{
   if(guideDown(e))return;
   if(tool==='path'){penDown(e,w);return}
   if(vedit&&tool==='select'&&veditDown(e,w))return;
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&cropDown(e,w)){drawOverlay();return}
   const hd=e.target.dataset&&e.target.dataset.handle;
   if(hd){const it=byId([...sel][0]);act={kind:'resize',h:hd,it,start:{...bbox(it)},tree:mode==='design'&&it.type==='frame'&&!it.instanceOf?kidTree(it):null,fs0:defFs(it),tcol:it.colW&&it.colW.slice(),trow:it.rowH&&it.rowH.slice(),snap:snapOf(),moved:false};return}
   {const pl=e.target.closest&&e.target.closest('[data-plink]');const it=pl&&byId(pl.dataset.plink);if(it){act={kind:'plink',it,w,hover:null};drawOverlay();return}}
@@ -1723,6 +1790,7 @@ stage.addEventListener('pointermove',e=>{
         if(act.tree){const nb={x:it.x,y:it.y,w:it.w,h:it.h};if(e.ctrlKey||e.metaKey){placeTree(it,s,s,act.tree);Object.assign(it,nb)}else placeTree(it,s,nb,act.tree)}
         applyLayouts()}
       render();break}
+    case'crop':cropMove(e,act);break;
     case'plink':{act.w=w;const f=protoFrameAt(w);act.hover=f&&f!==act.it&&f!==topFrameOf(act.it)?f.id:null;drawOverlay();break}
     case'connEnd':{const t=itemAtWorld(w);act.c[act.end]=t&&t.type!=='frame'?{id:t.id}:{x:w.x,y:w.y};if(t&&act.c[act.end==='from'?'to':'from'].id===t.id)act.c[act.end]={x:w.x,y:w.y};render();break}
     case'marq':{marq.x1=w.x;marq.y1=w.y;const r={x:Math.min(marq.x0,marq.x1),y:Math.min(marq.y0,marq.y1),x2:Math.max(marq.x0,marq.x1),y2:Math.max(marq.y0,marq.y1)};
@@ -1752,6 +1820,7 @@ function endPtr(e){
     case'pan':saveView();if(a.tap&&a.clearSel&&sel.size){sel.clear();break}renderView();return;
     case'move':if(a.moved){const mv=[...sel].map(byId).filter(Boolean);for(const it of mv){if(it.parent){const p=byId(it.parent);if(p&&!sel.has(p.id)){const b=bbox(it),f=bbox(p);if(b.x>f.x+f.w||b.x+b.w<f.x||b.y>f.y+f.h||b.y+b.h<f.y)delete it.parent}}}relayoutMembership(mv);save()}else if(!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&sel.size>1){const it=hitItem(e);if(it)sel=new Set([it.id])}break;
     case'resize':case'connEnd':save();break;
+    case'crop':a.done=true;hoverCursor(e);if(a.moved)save();else if(!a.h&&!a.last&&hitItem(e)===a.it)sel.delete(a.it.id);break;   // a plain Ctrl-click still deselects
     case'pnode':break;
     case'pclose':finishPen(true);break;
     case'guide':guideUp(e,a);break;
@@ -1801,7 +1870,9 @@ stage.addEventListener('dblclick',e=>{const it=hitItem(e);const tgt=document.ele
     if(it.type==='frame'&&!(e.target.dataset&&e.target.dataset.flabel)){if(mode!=='jam')return}else{startEdit(it,toW(e.clientX,e.clientY));return}
     startEdit(it);return}
   if((!it||it.type==='frame')&&tool==='select'&&mode==='jam'){const w=toW(e.clientX,e.clientY);snapshot();const s={id:uid(),type:'sticky',x:w.x-100,y:w.y-100,w:200,h:200,fill:lastFill.sticky,text:''};ctx.items.push(s);sel=new Set([s.id]);startEdit(s);save()}});
-function hoverCursor(e){if(tool!=='select'||space)return;stage.style.cursor=(e.target.dataset&&e.target.dataset.handle)?'':hitItem(e)?'move':'default'}
+function hoverCursor(e){if(tool!=='select'||space)return;
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey){const it=cropTarget(),h=it&&cropHit(it,toW(e.clientX,e.clientY));if(h||(h===''&&hitItem(e)===it)){stage.style.cursor=cropCursor(it,h);return}}
+  stage.style.cursor=(e.target.dataset&&e.target.dataset.handle)?'':hitItem(e)?'move':'default'}
 const ZMIN=.002;   // 0.2%: far enough to see a whole imported board
 const clampZ=z=>Math.max(ZMIN,Math.min(8,z));
 // Instant zoom: for pinches and trackpads, which already move in tiny continuous steps.
@@ -2023,7 +2094,7 @@ function itemMenu(w){const its=selList();if(!its.length)return[];const one=its.l
     one&&t==='image'&&{label:'Copy image',fn:()=>copyImage(one)},
     one&&t==='image'&&{label:'Save image…',fn:()=>saveImage(one)},
     one&&t==='image'&&{label:'Reset to original size',fn:()=>resetImageSize(one)},
-    one&&t==='image'&&one.crop&&{label:'Reset crop',fn:()=>edit(()=>delete one.crop)},
+    one&&t==='image'&&one.crop&&{label:'Reset crop',fn:()=>edit(()=>resetCrop(one))},
     one&&t==='image'&&{label:'Image fit',sub:[['','Stretch'],['cover','Fill (crop to box)'],['contain','Fit (show all)']].map(([v,l])=>({label:l,on:(one.fit||'')===v&&!one.crop,fn:()=>edit(()=>{delete one.crop;if(v)one.fit=v;else delete one.fit})}))},
     one&&t==='link'&&{label:'Open link',fn:()=>openLink(one)},
     one&&t==='link'&&{label:'Edit link…',fn:doEdit('editlink')},
