@@ -92,7 +92,7 @@ All items have `id` and `type`. Most also have `x, y, w, h` and `op` (opacity 0 
 - `blend`: CSS mix-blend-mode name (multiply, screen, overlay, darken, lighten, color-dodge, color-burn, hard-light, soft-light, difference, exclusion, hue, saturation, color, luminosity, plus-lighter).
 - `radii:[tl,tr,br,bl]` on rect, frame and image (overrides `r`).
 - `strokeAlign:'inside'|'outside'|'center'` on rect, ellipse, frame and image borders.
-- **Images**: `shape:'ellipse'`, `crop:{x,y,w,h}` (0–1 fractions of the source; that region fills the box and `fit` is ignored), `fit:'cover'|'contain'` (default stretch), and `stroke`/`sw`/`strokeAlign` for a border along the same outline. The original image bytes are always used.
+- **Images**: `shape:'ellipse'`, `crop:{x,y,w,h}` (0–1 fractions of the source; that region fills the box and `fit` is ignored; set in the app with Ctrl/⌘-drag, 1.22), `fit:'cover'|'contain'` (default stretch), and `stroke`/`sw`/`strokeAlign` for a border along the same outline. The original image bytes are always used.
 - A frame with an image fill: the frame, then an image item `<frameId>_fill` with `parent:<frameId>`.
 
 ## Small extras (1.7.4)
