@@ -1976,11 +1976,20 @@ addEventListener('keyup',e=>{if(e.code==='Space'){space=false;setTool(tool)}});
 /* ---------- clipboard ---------- */
 const CLIP_MARK='__driftboard_clip__';
 function pasteClip(){const n=copyItems(clip,32,32);snapshot();ctx.items.push(...n);sel=new Set(n.map(i=>i.id));clip=clone(n);save();render()}
-addEventListener('copy',e=>{if(editing||!sel.size||['INPUT','TEXTAREA'].includes(e.target.tagName))return;clip=clone(withFrameKids([...sel].map(byId).filter(Boolean)));e.clipboardData.setData('text/plain',CLIP_MARK);e.preventDefault()});
-addEventListener('cut',e=>{if(editing||!sel.size||['INPUT','TEXTAREA'].includes(e.target.tagName))return;clip=clone(withFrameKids([...sel].map(byId).filter(Boolean)));e.clipboardData.setData('text/plain',CLIP_MARK);e.preventDefault();snapshot();delSel();save();render()});
+// Copying one image also puts the picture itself on the system clipboard, so it pastes into other apps. A private
+// format next to it (other apps never see it) tells our own paste to bring back the item, with its size, crop and style.
+const CLIP_TYPE='web application/x-driftboard';let clipId='';
+function clipImage(quiet){clipId=uid();const id=clipId,it=clip.length===1&&clip[0].type==='image'?clip[0]:null;
+  if(!it||!navigator.clipboard?.write||!window.ClipboardItem?.supports?.(CLIP_TYPE))return false;
+  const png=imagePng(it,true).then(b=>{if(id!==clipId)throw new Error('replaced');return b});
+  navigator.clipboard.write([new ClipboardItem({'image/png':png,[CLIP_TYPE]:new Blob([id],{type:CLIP_TYPE})})])
+    .then(()=>{if(!quiet)toast('Image copied')},e=>{if(id===clipId)toast('Copied inside Driftboard only: '+(e.message||e))});return true}
+async function clipIsOurs(items){try{for(const ci of items||await navigator.clipboard.read())if(ci.types.includes(CLIP_TYPE))return!!clip&&await(await ci.getType(CLIP_TYPE)).text()===clipId}catch(e){}return false}
+addEventListener('copy',e=>{if(editing||!sel.size||['INPUT','TEXTAREA'].includes(e.target.tagName))return;clip=clone(withFrameKids([...sel].map(byId).filter(Boolean)));e.clipboardData.setData('text/plain',CLIP_MARK);e.preventDefault();clipImage()});
+addEventListener('cut',e=>{if(editing||!sel.size||['INPUT','TEXTAREA'].includes(e.target.tagName))return;clip=clone(withFrameKids([...sel].map(byId).filter(Boolean)));e.clipboardData.setData('text/plain',CLIP_MARK);e.preventDefault();clipImage();snapshot();delSel();save();render()});
 addEventListener('paste',e=>{if(editing||['INPUT','TEXTAREA'].includes(e.target.tagName))return;const its=[...(e.clipboardData?.items||[])];const img=its.find(i=>i.type.startsWith('image/'));const vid=its.find(i=>i.kind==='file'&&i.type.startsWith('video/'));
   if(vid){e.preventDefault();addVideoFile(vid.getAsFile(),centerW());return}
-  if(img){e.preventDefault();addImageFile(img.getAsFile(),centerW());return}
+  if(img){e.preventDefault();const f=img.getAsFile();if(clip&&clip.length===1&&clip[0].type==='image')clipIsOurs().then(y=>y?pasteClip():addImageFile(f,centerW()));else addImageFile(f,centerW());return}
   const txt=e.clipboardData?.getData('text/plain');
   if(clip&&clip.length&&(!txt||txt===CLIP_MARK)){e.preventDefault();pasteClip();return}
   if(txt&&mode==='jam'&&/^\s*https?:\/\/\S+\s*$/i.test(txt)){e.preventDefault();addLink(txt.trim(),centerW());return}
@@ -1994,7 +2003,7 @@ const selList=()=>[...sel].map(byId).filter(Boolean);
 function edit(fn){snapshot();fn();save();render()}
 function textOf(it){if(it.type==='table')return(it.cells||[]).map(r=>(r||[]).map(c=>c?(c.runs?c.runs.map(x=>x.text||'').join(''):c.text||''):'').join('\t')).join('\n');
   if(Array.isArray(it.runs)&&it.runs.length)return it.runs.map(x=>x.text||'').join('');return it.text||''}
-function copySel(cut){if(!sel.size)return;clip=clone(withFrameKids(selList()));navigator.clipboard?.writeText(CLIP_MARK).catch(()=>{});if(cut)edit(delSel);else toast('Copied')}
+function copySel(cut){if(!sel.size)return;clip=clone(withFrameKids(selList()));const pic=clipImage(cut);if(!pic)navigator.clipboard?.writeText(CLIP_MARK).catch(()=>{});if(cut)edit(delSel);else if(!pic)toast('Copied')}
 function pasteClipAt(w,replace){if(!clip||!clip.length)return false;snapshot();let at=w;
   if(replace){const its=selList();const r=union(its.filter(i=>i.type!=='connector'));if(r)at={x:r.x+r.w/2,y:r.y+r.h/2};delSel()}
   const r=union(clip.filter(i=>i.type!=='connector'))||union(clip);const dx=r?Math.round(at.x-(r.x+r.w/2)):32,dy=r?Math.round(at.y-(r.y+r.h/2)):32;
@@ -2006,7 +2015,7 @@ function pasteTextAt(txt,c){snapshot();let it;
   ctx.items.push(it);sel=new Set([it.id]);save();render()}
 // "Paste here": the system clipboard if it holds an image or other text, else Driftboard's own copied items
 async function pasteHere(w,replace){let txt=null;
-  try{if(navigator.clipboard&&navigator.clipboard.read){for(const ci of await navigator.clipboard.read()){const t=ci.types.find(x=>x.startsWith('image/'));
+  try{if(navigator.clipboard&&navigator.clipboard.read){const cis=await navigator.clipboard.read();if(await clipIsOurs(cis)&&pasteClipAt(w,replace))return;for(const ci of cis){const t=ci.types.find(x=>x.startsWith('image/'));
       if(t&&!replace){const b=await ci.getType(t);addImageFile(new File([b],'pasted.'+(TYPE_EXT[t]||'png'),{type:t}),w);return}
       if(ci.types.includes('text/plain'))txt=await(await ci.getType('text/plain')).text()}}
     else txt=await navigator.clipboard.readText()}catch(e){try{txt=await navigator.clipboard.readText()}catch(e2){}}
@@ -2030,7 +2039,13 @@ function exportSel(kind){const{list,r}=selExportList();if(!r)return;const its=se
     else{const R={x:Math.floor(r.x),y:Math.floor(r.y),w:Math.ceil(r.w),h:Math.ceil(r.h)};exportPdfPages([{w:R.w,h:R.h,svg:window.driftNative?await inlineAssets(svgDoc(list,R,'#ffffff',1)):svgDoc(list,R,'#ffffff',1)}],name)}})}
 // images: always the original bytes, never a downscaled copy
 async function imageBlob(it){if(isAsset(it.src)){const b=await DB.get('asset:'+it.src.slice(7));if(b)return b;throw new Error('image not found')}return(await fetch(it.src)).blob()}
-function copyImage(it){writeClip('image/png',imageBlob(it).then(async b=>{if(b.type==='image/png')return b;const bm=await createImageBitmap(b);const c=document.createElement('canvas');c.width=bm.width;c.height=bm.height;c.getContext('2d').drawImage(bm,0,0);return new Promise((res,rej)=>c.toBlob(x=>x?res(x):rej(new Error('PNG blocked')),'image/png'))}),'Image copied (full size)')}
+// full-size PNG of an image; cropped=true keeps only the part that shows, still at the source's resolution
+async function imagePng(it,cropped){const b=await imageBlob(it),c=cropped&&it.crop,fx=cropped&&it.flipX,fy=cropped&&it.flipY;if(b.type==='image/png'&&!c&&!fx&&!fy)return b;
+  let im,W,H;try{im=await createImageBitmap(b);W=im.width;H=im.height}catch(e){const u=URL.createObjectURL(b);im=new Image();im.src=u;try{await im.decode()}finally{URL.revokeObjectURL(u)}W=im.naturalWidth||Math.round(it.w);H=im.naturalHeight||Math.round(it.h)}
+  const k={x:+c?.x||0,y:+c?.y||0,w:+c?.w||1,h:+c?.h||1},cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(W*k.w));cv.height=Math.max(1,Math.round(H*k.h));const g=cv.getContext('2d');
+  if(fx||fy){g.translate(fx?cv.width:0,fy?cv.height:0);g.scale(fx?-1:1,fy?-1:1)}g.drawImage(im,-Math.round(W*k.x),-Math.round(H*k.y),W,H);
+  return new Promise((res,rej)=>cv.toBlob(x=>x?res(x):rej(new Error('PNG blocked')),'image/png'))}
+function copyImage(it){writeClip('image/png',imagePng(it),'Image copied (full size)')}
 async function saveImage(it){try{const b=await imageBlob(it);download(fname(it.name||file.name||'image')+'.'+(TYPE_EXT[b.type]||'png'),b)}catch(e){toast('Could not save the image: '+e.message)}}
 async function naturalSize(it){const u=isAsset(it.src)?await loadAsset(it.src.slice(7)):it.src;const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=u});return{w:img.naturalWidth,h:img.naturalHeight}}
 async function resetImageSize(it){try{const n=await naturalSize(it);const c=it.crop||{w:1,h:1};edit(()=>{it.w=Math.max(1,Math.round(n.w*c.w));it.h=Math.max(1,Math.round(n.h*c.h))})}catch(e){toast('Could not read that image')}}
