@@ -1,8 +1,8 @@
 {
- "version": "1.23.0",
+ "version": "1.23.1",
  "files": {
   "app.css": "30065912d3e81299befe0e1f901722705f736f8b7bf5c5a923a27add59b8330e",
-  "app.js": "ee13357398f6cca0174db3f64e7bccbb016cddd7a06c69cd23cb0cd189a6fbca",
+  "app.js": "294519844573af5f2ef85c76fb8691a41bfdaab2fa338bd2aa3271762e56479f",
   "icons/apple-touch-icon.png": "ad1d5621b837bd17d0ee42bf2ae899d522a3796721903929fba65d839d7d40b1",
   "icons/driftboard.ico": "d122756c672e5ceaa670b0a1993507e66ac94668ff2f97a2ee009d83699a7b1c",
   "icons/icon-192.png": "1a1198bc04b17fa485daa81aec84dd1ab8be7c837726de80d41630d9f2e99e69",
@@ -11,7 +11,7 @@
   "index.html": "7a033199fce92872c8b9e77754c174fe956fb4052ecd2a0f2259297c2537d9a4",
   "manifest.webmanifest": "0ecb949f24e5fef3ca6f050299594540d92544473c231319177a513e2ab32821",
   "vendor/polygon-clipping.min.js": "97e89c15eeae49b9c477eeb81e8f02ebb8e5f5c9b8c32ef0e1bab052399a11c6",
-  "version.json": "db816c200c1b6479fcde99de4d30afa32850b87f092c596b7a0e82ff58d848c9"
+  "version.json": "71f076a902cb8fda70f4824bfa9b2c8df3949ba93e8820366ccaaf5b1aef1462"
  },
  "minShell": "1.4.0"
 }

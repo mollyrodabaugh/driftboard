@@ -2046,11 +2046,19 @@ addEventListener('keyup',e=>{if(e.code==='Space'){space=false;setTool(tool)}});
 
 /* ---------- clipboard ---------- */
 const CLIP_MARK='__driftboard_clip__';
-function pasteClip(){const n=copyItems(clip,32,32);snapshot();ctx.items.push(...n);sel=new Set(n.map(i=>i.id));clip=clone(n);save();render()}
+// Next to the original when that spot is on screen. On another board, or when it's out of view, in the middle of the
+// screen: the old position there is usually far away, so the paste looked like it did nothing.
+let clipFile=null;
+function pasteClip(){let dx=32,dy=32;const r=union(clip.filter(i=>i.type!=='connector'))||union(clip);
+  if(r){const a=visibleArea(),p=toW(a.x,a.y),W=a.w/view.z,Hh=a.h/view.z,ov=(p0,l0,p1,l1)=>Math.max(0,Math.min(p0+l0,p1+l1)-Math.max(p0,p1))/Math.max(1e-6,Math.min(l0,l1));
+    if((clipFile!==file.id&&mode!=='present')||ov(r.x+dx,r.w,p.x,W)<.5||ov(r.y+dy,r.h,p.y,Hh)<.5){const c=centerW();dx=Math.round(c.x-(r.x+r.w/2));dy=Math.round(c.y-(r.y+r.h/2))}}
+  const n=copyItems(clip,dx,dy);snapshot();ctx.items.push(...n);sel=new Set(n.map(i=>i.id));clip=clone(n);clipFile=file.id;save();render();
+  // zoomed so far out that the paste would be a speck: go to it
+  if(r&&Math.max(r.w,r.h)*view.z<24)fitRect({x:r.x+dx,y:r.y+dy,w:r.w,h:r.h},1,true)}
 // Copying one image also puts the picture itself on the system clipboard, so it pastes into other apps. A private
 // format next to it (other apps never see it) tells our own paste to bring back the item, with its size, crop and style.
 const CLIP_TYPE='web application/x-driftboard';let clipId='';
-function clipImage(quiet){clipId=uid();const id=clipId,it=clip.length===1&&clip[0].type==='image'?clip[0]:null;
+function clipImage(quiet){clipId=uid();clipFile=file.id;const id=clipId,it=clip.length===1&&clip[0].type==='image'?clip[0]:null;
   if(!it||!navigator.clipboard?.write||!window.ClipboardItem?.supports?.(CLIP_TYPE))return false;
   const png=imagePng(it,true).then(b=>{if(id!==clipId)throw new Error('replaced');return b});
   navigator.clipboard.write([new ClipboardItem({'image/png':png,[CLIP_TYPE]:new Blob([id],{type:CLIP_TYPE})})])
