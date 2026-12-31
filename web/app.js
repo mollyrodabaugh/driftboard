@@ -49,8 +49,8 @@ const MODE_TOOLS={
 const KEYMAP={p:'path',w:'washi',e:'eraser',k:'link',x:'section',v:'select',h:'hand',f:'frame',s:'sticky',n:'sticky',r:'rect',o:'ellipse',d:'diamond',t:'text',b:'pen',l:'connector'};
 const KIND_LABEL={jam:['Boards','New board','Untitled board'],design:['Design files','New design file','Untitled design'],present:['Decks','New deck','Untitled deck']};
 const HELP={
-  jam:'Drag empty space to pan (or hold Space, or use two fingers). Pinch or Ctrl/⌘+scroll to zoom. Double-click empty space for a sticky. Double-click or double-tap anything to edit its text. Sections (X) group things: drag a section by its name tab and everything inside moves with it; pick its colour below. Group: Ctrl/⌘+G (Shift to ungroup). Lock: Ctrl/⌘+Shift+L. Ctrl/⌘+\' toggles the dot grid. Paste a web address to make a link card. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Keys: V select, H hand, X section, B pen, Shift+B highlighter, W washi tape, E eraser, K link, S sticky, R rect, O ellipse, D diamond, T text, L connector, ⌘D duplicate, Delete removes.',
-  design:'Prototype: switch the right panel to Prototype (Shift+E), select a layer and drag its blue ⊕ onto a frame to link them, then press ▶ Play (Ctrl/⌘+Enter). Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
+  jam:'Hold Space and drag to pan (or use two fingers). Drag a box over several things to select them: Tidy up and Arrange line them up, and a corner of the box scales them all together (add Alt to scale from the middle). Pinch or Ctrl/⌘+scroll to zoom. Double-click empty space for a sticky. Double-click or double-tap anything to edit its text. Sections (X) group things: drag a section by its name tab and everything inside moves with it; pick its colour below. Group: Ctrl/⌘+G (Shift to ungroup). Lock: Ctrl/⌘+Shift+L. Ctrl/⌘+\' toggles the dot grid. Paste a web address to make a link card. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Keys: V select, H hand, X section, B pen, Shift+B highlighter, W washi tape, E eraser, K link, S sticky, R rect, O ellipse, D diamond, T text, L connector, ⌘D duplicate, Delete removes.',
+  design:'Prototype: switch the right panel to Prototype (Shift+E), select a layer and drag its blue ⊕ onto a frame to link them, then press ▶ Play (Ctrl/⌘+Enter). Pen (P): click to place corners, drag to pull out curves, click the first point to close the shape, Enter or Esc to finish. Double-click a vector (or press Enter) to edit its points. Constraints (right panel) say how layers follow their frame when it is resized; hold Ctrl/⌘ to resize a frame alone. Double-click inside an instance to change its text, colours or images. Draw a Frame (F) to make an artboard; things inside it move with it. Click a frame tool once for a phone-sized frame, or pick a preset in the inspector. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Hold Shift while resizing to keep proportions. Alt-drag duplicates. Select several layers and drag a corner of their box to scale them together, or use Tidy up in the right panel. Arrow keys nudge (Shift = 10). Things snap to edges and centres of other layers.',
   present:'Each slide is 1920×1080. Add slides in the left panel. Press Present (or P) to play full screen; use arrow keys, click or swipe to move between slides, Esc to stop. To crop a selected image, hold Ctrl/⌘ and drag an edge or corner (add Alt for both sides); Ctrl/⌘-drag the picture itself to slide it inside the crop. Export the deck as a PDF from the menu.',
 };
 
@@ -886,6 +886,10 @@ function drawOverlay(){
     for(const [k,x,y] of hds)h+=`<rect data-handle="${k}" x="${x-hs}" y="${y-hs}" width="${hs*2}" height="${hs*2}" rx="${mode==='jam'?3:1}" fill="#fff" stroke="#3b6df0" stroke-width="1.5" style="cursor:${cur[k]}-resize"/>`;
     if(mode!=='jam'&&act&&(act.kind==='move'||act.kind==='resize')){h+=`<g font-size="11" fill="#fff"><rect x="${p.x+W/2-38}" y="${p.y+Hh+10}" width="76" height="18" rx="4" fill="#3b6df0"/><text x="${p.x+W/2}" y="${p.y+Hh+23}" text-anchor="middle">${Math.round(b.w)} × ${Math.round(b.h)}</text></g>`}
   }}
+  {const bb=ids.length>1&&scaleBox();if(bb){const p=toS(bb.x,bb.y),o=mode==='jam'?10:3,x=p.x-o,y=p.y-o,W=bb.w*view.z+2*o,Hh=bb.h*view.z+2*o,hs=isTouchDevice?10:5;
+    h+=`<rect data-selbox x="${x}" y="${y}" width="${W}" height="${Hh}" fill="none" stroke="#3b6df0" stroke-width="1" pointer-events="none"/>`;
+    if(!(act&&act.kind==='marq'))for(const [k,hx,hy] of [['nw',x,y],['ne',x+W,y],['sw',x,y+Hh],['se',x+W,y+Hh]])h+=`<rect data-handle="${k}" x="${hx-hs}" y="${hy-hs}" width="${hs*2}" height="${hs*2}" rx="${mode==='jam'?3:1}" fill="#fff" stroke="#3b6df0" stroke-width="1.5" style="cursor:${k==='nw'||k==='se'?'nwse':'nesw'}-resize"/>`;
+    if(act&&act.kind==='scale'&&act.moved)h+=`<g font-size="11" fill="#fff" pointer-events="none"><rect x="${x+W/2-48}" y="${y+Hh+10}" width="96" height="18" rx="4" fill="#3b6df0"/><text x="${x+W/2}" y="${y+Hh+23}" text-anchor="middle">${Math.round(bb.w)} × ${Math.round(bb.h)}</text></g>`}}
   {const inst=iselValid();const k=inst&&instKid(inst,isel.kid);if(k){const b=bbox(k),p=toS(b.x,b.y);h+=`<rect x="${p.x}" y="${p.y}" width="${b.w*view.z}" height="${b.h*view.z}" fill="none" stroke="#8a52e0" stroke-width="2" pointer-events="none"/><text pointer-events="none"  x="${p.x}" y="${p.y+b.h*view.z+15}" font-size="11" fill="#8a52e0">◇ ${esc(layerName(k))}</text>`}}
   for(const id of ids){const it=byId(id);if(it.locked){const b=bbox(it),p=toS(b.x+b.w,b.y);h+=`<g transform="translate(${p.x-6},${p.y-22})"><rect width="20" height="20" rx="6" fill="#3b6df0"/><path d="M6 9V7a4 4 0 018 0v2" fill="none" stroke="#fff" stroke-width="1.6"/><rect x="5" y="9" width="10" height="7" rx="1.5" fill="#fff"/></g>`}}
   for(const gd of guides){if(gd.x!=null){const x=toS(gd.x,0).x;h+=`<line x1="${x}" y1="0" x2="${x}" y2="${innerHeight}" stroke="#f0447a" stroke-width="1"/>`}else{const y=toS(0,gd.y).y;h+=`<line x1="0" y1="${y}" x2="${innerWidth}" y2="${y}" stroke="#f0447a" stroke-width="1"/>`}}
@@ -1264,6 +1268,7 @@ function renderProps(){
   if(types.has('connector'))h+=`<button data-act="route" title="Line style: straight, elbow, curved">${{elbow:'⌐ Elbow',curved:'∿ Curved'}[its.find(i=>i.type==='connector').route]||'╱ Straight'}</button><button data-act="heads" title="Arrowheads">⇄</button>`;
   if(its.length===1&&its[0].type==='link')h+=`<button data-act="openlink" title="Open in browser">Open ↗</button><button data-act="editlink" title="Change the address or title">Edit</button>`;
   if(allSec&&its.length===1)h+=`<button data-act="rename" title="Rename section">Rename</button>`;
+  if(its.length>1&&unitsOf(its).length>1)h+=`<button data-act="arr-tidy" title="Line these up neatly (${ALT+MOD}T)">Tidy up</button><button data-arrange title="Grid, row, column, spacing and align">Arrange ▾</button>`;
   if(!allSec&&its.length>1)h+=`<button data-act="jsection" title="Put these in a section">Section</button>`;
   h+=propsTail(its);
   p.innerHTML=h;p.classList.add('show');
@@ -1284,6 +1289,7 @@ $('#props').addEventListener('pointerdown',e=>{if(e.target.closest('select')){e.
   else doAct(t.dataset.act,its);
   save();render();
 });
+$('#props').addEventListener('click',e=>{const b=e.target.closest('[data-arrange]');if(b)ctxMenu(b,arrangeItems())});
 function doAct(a,its){
   if(a==='del')delSel();
   else if(a==='dup')dupSel();
@@ -1297,6 +1303,7 @@ function doAct(a,its){
   else if(a==='sdash')its.forEach(i=>{if(i.type!=='connector')i.dash=!i.dash});
   else if(a==='head')its.forEach(i=>{if(i.type==='connector')i.head=i.head===false});
   else if(a.startsWith('al-'))alignSel(a.slice(3),its);
+  else if(a.startsWith('arr-'))arrangeSel(a.slice(4),its);
   else if(a==='trow+'||a==='tcol+'||a==='trow-'||a==='tcol-'){its.filter(i=>i.type==='table').forEach(t=>{if(a==='trow+'){t.rows++;t.rowH.push(t.rowH[t.rowH.length-1]||44)}if(a==='tcol+'){t.cols++;t.colW.push(t.colW[t.colW.length-1]||140)}if(a==='trow-'&&t.rows>1){t.rows--;t.rowH.pop();t.cells.pop()}if(a==='tcol-'&&t.cols>1){t.cols--;t.colW.pop();t.cells.forEach(r=>r.pop())}tableDims(t)})}
   else if(a==='route')its.forEach(i=>{if(i.type==='connector')i.route={undefined:'elbow',straight:'elbow',elbow:'curved',curved:'straight'}[i.route]});
   else if(a==='heads')its.forEach(i=>{if(i.type!=='connector')return;const e=i.endHead||(i.head===false?'none':'arrow'),s0=i.startHead||'none';const seq=[['none','arrow'],['arrow','arrow'],['none','none'],['arrow','none']];const k=seq.findIndex(x=>x[0]===s0&&x[1]===e);const n=seq[(k+1)%seq.length];i.startHead=n[0];i.endHead=n[1];delete i.head});
@@ -1343,14 +1350,74 @@ function doAct(a,its){
   else if(a.startsWith('va-'))its.forEach(i=>i.valign=a.slice(3));
 }
 
-/* ---------- align / distribute ---------- */
-function alignSel(k,its){its=its.filter(i=>i.type!=='connector');if(!its.length)return;
-  let r;if(its.length===1){const fr=framesContaining(its[0]).pop();r=fr?bbox(fr):mode==='present'?{x:0,y:0,...SLIDE}:null;if(!r)return}else r=union(its);
-  if(k==='dh'||k==='dv'){if(its.length<3)return;const hz=k==='dh';const s=[...its].sort((a,b)=>hz?bbox(a).x-bbox(b).x:bbox(a).y-bbox(b).y);const total=s.reduce((t,i)=>t+(hz?bbox(i).w:bbox(i).h),0);const gap=((hz?r.w:r.h)-total)/(s.length-1);let pos=hz?r.x:r.y;for(const i of s){const b=bbox(i);moveBy(i,hz?pos-b.x:0,hz?0:pos-b.y);pos+=(hz?b.w:b.h)+gap}return}
-  for(const i of its){const b=bbox(i);let dx=0,dy=0;
-    if(k==='l')dx=r.x-b.x;if(k==='c')dx=r.x+r.w/2-(b.x+b.w/2);if(k==='r')dx=r.x+r.w-(b.x+b.w);
-    if(k==='t')dy=r.y-b.y;if(k==='m')dy=r.y+r.h/2-(b.y+b.h/2);if(k==='b')dy=r.y+r.h-(b.y+b.h);
-    moveBy(i,dx,dy)}}
+/* ---------- align, distribute and arrange ----------
+   Works on units: a group moves as one piece, and a frame or section carries what is inside it.
+   When the whole selection is a single group, its members are arranged inside it. */
+function shiftItem(it,dx,dy){if(it.type==='connector'){for(const k of['from','to'])if(!it[k].id)it[k]={x:it[k].x+dx,y:it[k].y+dy}}else{it.x+=dx;it.y+=dy}}
+function unitsOf(its){its=its.filter(i=>!i.locked);const carried=new Set();for(const f of its)if(f.type==='frame'&&!carried.has(f.id))for(const c of childrenOf(f))if(c.id!==f.id)carried.add(c.id);
+  its=its.filter(i=>!carried.has(i.id));const oneGroup=its.every(i=>i.g&&i.g===its[0].g);const by=new Map();
+  for(const i of its){if(i.type==='connector'&&(oneGroup||!i.g))continue;const k=i.g&&!oneGroup?'g:'+i.g:i.id;by.has(k)?by.get(k).push(i):by.set(k,[i])}
+  const out=[];for(const l of by.values()){const solid=l.filter(i=>i.type!=='connector');if(solid.length)out.push({b:union(solid),all:withFrameKids(l)})}return out}
+function placeUnit(u,x,y){if(mode!=='jam'){x=Math.round(x);y=Math.round(y)}const dx=x-u.b.x,dy=y-u.b.y;if(!dx&&!dy)return;for(const i of u.all)shiftItem(i,dx,dy);u.b={...u.b,x,y}}
+function alignSel(k,its){const us=unitsOf(its);if(!us.length)return;
+  let r;if(us.length===1){const one=its.filter(i=>i.type!=='connector');const fr=one.length===1&&framesContaining(one[0]).pop();r=fr?bbox(fr):mode==='present'?{x:0,y:0,...SLIDE}:null;if(!r)return}
+  else{const a=us.map(u=>u.b),x=Math.min(...a.map(b=>b.x)),y=Math.min(...a.map(b=>b.y));r={x,y,w:Math.max(...a.map(b=>b.x+b.w))-x,h:Math.max(...a.map(b=>b.y+b.h))-y}}
+  if(k==='dh'||k==='dv'){if(us.length<3)return;const [p,d]=k==='dh'?['x','w']:['y','h'];const s=[...us].sort((a,b)=>a.b[p]-b.b[p]);const gap=(r[d]-s.reduce((t,u)=>t+u.b[d],0))/(s.length-1);let pos=r[p];
+    for(const u of s){const n=pos;pos+=u.b[d]+gap;placeUnit(u,p==='x'?n:u.b.x,p==='y'?n:u.b.y)}return}
+  for(const u of us){const b=u.b;
+    placeUnit(u,k==='l'?r.x:k==='c'?r.x+(r.w-b.w)/2:k==='r'?r.x+r.w-b.w:b.x,k==='t'?r.y:k==='m'?r.y+(r.h-b.h)/2:k==='b'?r.y+r.h-b.h:b.y)}}
+// the rows the units already roughly sit in, top to bottom, each left to right
+function unitRows(us){const rows=[];for(const u of [...us].sort((a,b)=>a.b.y-b.b.y||a.b.x-b.b.x)){const row=rows.find(r=>{const s=r[0].b;return Math.min(s.y+s.h,u.b.y+u.b.h)-Math.max(s.y,u.b.y)>Math.min(s.h,u.b.h)/2});row?row.push(u):rows.push([u])}
+  for(const r of rows)r.sort((a,b)=>a.b.x-b.b.x);return rows}
+const median=a=>a.length?[...a].sort((x,y)=>x-y)[a.length>>1]:0;
+let lastArr=null;   // the last arrangement, so More / Less space can redo it with another gap
+/* kind: 'tidy' (keep the rough rows, or a grid when things are piled up), 'row', 'col', 'grid', 'more', 'less' */
+function arrangeSel(kind,its){const us=unitsOf(its);if(us.length<2){toast('Select two or more items to arrange');return}
+  const rows=unitRows(us),flat=rows.flat(),key=flat.map(u=>u.all[0].id).sort().join();const auto=Math.max(8,Math.round(median(us.map(u=>Math.min(u.b.w,u.b.h)))*.12));let gap=auto;
+  if(kind==='more'||kind==='less'){const same=lastArr&&lastArr.key===key&&lastArr.ctx===ctx?lastArr:null;
+    if(same)gap=same.gap;else{const gs=[];for(const r of rows)for(let i=1;i<r.length;i++)gs.push(r[i].b.x-r[i-1].b.x-r[i-1].b.w);for(let i=1;i<rows.length;i++)gs.push(Math.min(...rows[i].map(u=>u.b.y))-Math.max(...rows[i-1].map(u=>u.b.y+u.b.h)));const g=median(gs);gap=g>=0?g:auto}
+    const step=Math.max(4,Math.round(auto/2));gap=kind==='more'?Math.max(gap+step,Math.round(gap*1.5)):Math.max(0,Math.min(gap-step,Math.round(gap/1.5)));kind=same?same.kind:'tidy'}
+  let piled=0;for(const r of rows)for(let i=1;i<r.length;i++){const a=r[i-1].b,b=r[i].b;if(a.x+a.w-b.x>Math.min(a.w,b.w)/2)piled++}
+  let lines;
+  if(kind==='row')lines=[flat];else if(kind==='col')lines=flat.map(u=>[u]);
+  else if(kind==='tidy'&&piled*3<=us.length)lines=rows;
+  else{const n=flat.length,w=median(us.map(u=>u.b.w))||1,h=median(us.map(u=>u.b.h))||1,cols=Math.max(1,Math.min(n,Math.round(Math.sqrt(n*1.2*h/w))));kind='grid';lines=[];for(let i=0;i<n;i+=cols)lines.push(flat.slice(i,i+cols))}
+  const x0=Math.min(...us.map(u=>u.b.x));let y=Math.min(...us.map(u=>u.b.y));
+  const colW=[];if(kind==='grid')for(const l of lines)l.forEach((u,i)=>colW[i]=Math.max(colW[i]||0,u.b.w));
+  for(const l of lines){let x=x0;const h=Math.max(...l.map(u=>u.b.h));l.forEach((u,i)=>{const w=u.b.w;placeUnit(u,x,y);x+=(kind==='grid'?colW[i]:w)+gap});y+=h+gap}
+  lastArr={key,ctx,kind,gap}}
+const arrangeItems=()=>{const n=unitsOf(selList()).length;return[
+  {label:'Tidy up',hint:ALT+MOD+'T',fn:doEdit('arr-tidy')},{label:'Grid',fn:doEdit('arr-grid')},{label:'Row',fn:doEdit('arr-row')},{label:'Column',fn:doEdit('arr-col')},{sep:true},
+  {label:'More space',fn:doEdit('arr-more')},{label:'Less space',fn:doEdit('arr-less')},{sep:true},
+  ...[['l','Align left'],['c','Align centre'],['r','Align right'],['t','Align top'],['m','Align middle'],['b','Align bottom']].map(([k,label])=>({label,fn:doEdit('al-'+k)})),{sep:true},
+  {label:'Space evenly across',disabled:n<3,fn:doEdit('al-dh')},{label:'Space evenly down',disabled:n<3,fn:doEdit('al-dv')}]};
+
+/* ---------- scaling several items together ----------
+   A drag on a corner of the selection's box scales everything in proportion: boxes, text, lines, corners and the gaps between. */
+function scaleBox(){if(sel.size<2||veditItem())return null;const its=selList().filter(i=>!i.locked);if(its.length<2)return null;const r=union(its.filter(i=>i.type!=='connector'||!(i.from.id||i.to.id)));return r&&(r.w>0||r.h>0)?r:null}
+function scaleDown(h,w){const bb=scaleBox();if(!bb)return;const its=withFrameKids(selList().filter(i=>!i.locked)).filter(i=>!i.locked);
+  act={kind:'scale',h,bb,w0:w,orig:its.map(i=>[i.id,clone(i),defFs(i)]),snap:snapOf(),moved:false}}
+function scaleMove(e,a,w){const b=a.bb,cx=a.h.includes('w')?b.x:b.x+b.w,cy=a.h.includes('n')?b.y:b.y+b.h;
+  const px=e.altKey?b.x+b.w/2:2*b.x+b.w-cx,py=e.altKey?b.y+b.h/2:2*b.y+b.h-cy;const dx=cx-px,dy=cy-py;
+  if(!a.moved){if(Math.hypot(w.x-a.w0.x,w.y-a.w0.y)*view.z<3)return;a.moved=true;H().h.push(a.snap);H().f=[];updUndo()}
+  const s=Math.max(.01,8/Math.max(b.w,b.h),1+((w.x-a.w0.x)*dx+(w.y-a.w0.y)*dy)/(dx*dx+dy*dy));
+  for(const [id,o,fs] of a.orig){const it=byId(id);if(it)scaleItem(it,o,s,px,py,fs)}
+  if(mode==='design')applyLayouts();render()}
+// set `it` to its original `o` scaled by s around (px,py); fs is the text size it was drawn at
+function scaleItem(it,o,s,px,py,fs){const q=v=>Math.round(v*s*1000)/1000,X=v=>px+(v-px)*s,Y=v=>py+(v-py)*s;
+  const mul=(t,f,keys)=>{for(const k of keys)if(typeof f[k]==='number')t[k]=q(f[k])};
+  const type=(t,f)=>{mul(t,f,['fs','lh','ls','ps']);if(Array.isArray(f.runs))t.runs=f.runs.map(r=>{const n={...r};mul(n,r,['fs','lh','ls']);return n})};
+  type(it,o);mul(it,o,['sw','r','blur']);
+  if(Array.isArray(o.radii))it.radii=o.radii.map(v=>q(+v||0));if(Array.isArray(o.dash))it.dash=o.dash.map(q);
+  if(o.shadow){const f=v=>{const n={...v};mul(n,v,['x','y','blur']);return n};it.shadow=Array.isArray(o.shadow)?o.shadow.map(f):f(o.shadow)}
+  if(o.type==='connector'){if(!('sw' in o))it.sw=q(2.5);for(const k of['from','to'])if(!o[k].id)it[k]={x:X(o[k].x),y:Y(o[k].y)};return}
+  it.x=X(o.x);it.y=Y(o.y);
+  if(o.type==='pen'){it.pts=o.pts.map(q);if(!('sw' in o))it.sw=q(3);return}
+  mul(it,o,['w','h','size']);
+  if(o.type==='table'){it.colW=o.colW.map(q);it.rowH=o.rowH.map(q);it.fs=q(o.fs||14);it.cells=o.cells.map(r=>r.map(c=>{const n={...c};type(n,c);return n}));tableDims(it)}
+  else if(o.type==='code')it.fs=q(o.fs||14);
+  else if(!o.fs&&(o.type==='text'||o.type==='sticky'||o.text||o.runs))it.fs=q(fs);
+  if(o.layout){it.layout={...o.layout};mul(it.layout,o.layout,['gap','rgap','pad']);if(Array.isArray(o.layout.pad))it.layout.pad=o.layout.pad.map(v=>q(+v||0))}}
 function moveBy(it,dx,dy){if(it.type==='connector'){for(const k of['from','to'])if(!it[k].id){it[k].x+=dx;it[k].y+=dy}return}it.x+=dx;it.y+=dy;if(it.type==='frame')for(const c of childrenOf({...it,x:it.x-dx,y:it.y-dy}))if(c.id!==it.id){c.x+=dx;c.y+=dy}}
 
 /* ---------- side panels (design / present) ---------- */
@@ -1481,7 +1548,7 @@ function inspectorHTML(its){
     return h}
   const one=its.length===1?its[0]:null;
   if(one&&iselValid())return overrideHTML(one)+`<div class="btnrow"><button data-act="isel-exit">← Back to ${esc(one.name||'instance')}</button></div>`;
-  h+=`<div class="sec"><h5>Align</h5><div class="btnrow">${[['l','⇤','Align left'],['c','↔','Align centre'],['r','⇥','Align right'],['t','⤒','Align top'],['m','↕','Align middle'],['b','⤓','Align bottom'],['dh','⋯','Distribute horizontally'],['dv','⋮','Distribute vertically']].map(([k,s,t])=>`<button data-act="al-${k}" title="${t}">${s}</button>`).join('')}</div></div>`;
+  h+=`<div class="sec"><h5>Align</h5><div class="btnrow">${[['l','⇤','Align left'],['c','↔','Align centre'],['r','⇥','Align right'],['t','⤒','Align top'],['m','↕','Align middle'],['b','⤓','Align bottom'],['dh','⋯','Distribute horizontally'],['dv','⋮','Distribute vertically']].map(([k,s,t])=>`<button data-act="al-${k}" title="${t}">${s}</button>`).join('')}</div>${its.length>1?`<div class="btnrow">${[['tidy','Tidy up'],['grid','Grid'],['row','Row'],['col','Column'],['less','− Space'],['more','+ Space']].map(([k,t])=>`<button data-act="arr-${k}">${t}</button>`).join('')}</div>`:''}</div>`;
   if(one&&one.type!=='connector'){const b=bbox(one);
     h+=`<div class="sec"><h5>${esc(layerName(one))}</h5>`;
     if(one.type==='frame'){h+=frameExtras(one);h+=`<div class="row"><label>Name</label>${fld('','name',one.name||'Frame','text')}</div><div class="row"><label>Preset</label><div class="fld"><select data-k="preset"><option value="">Choose a size…</option>${FRAME_PRESETS.map((p,i)=>`<option value="${i}">${p[0]} ${p[1]}×${p[2]}</option>`).join('')}</select></div></div>`}
@@ -1728,6 +1795,7 @@ stage.addEventListener('pointerdown',e=>{
   if(vedit&&tool==='select'&&veditDown(e,w))return;
   if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&cropDown(e,w)){drawOverlay();return}
   const hd=e.target.dataset&&e.target.dataset.handle;
+  if(hd&&sel.size>1){scaleDown(hd,w);return}
   if(hd){const it=byId([...sel][0]);act={kind:'resize',h:hd,it,start:{...bbox(it)},tree:mode==='design'&&it.type==='frame'&&!it.instanceOf?kidTree(it):null,fs0:defFs(it),tcol:it.colW&&it.colW.slice(),trow:it.rowH&&it.rowH.slice(),snap:snapOf(),moved:false};return}
   {const pl=e.target.closest&&e.target.closest('[data-plink]');const it=pl&&byId(pl.dataset.plink);if(it){act={kind:'plink',it,w,hover:null};drawOverlay();return}}
   const endH=e.target.dataset&&e.target.dataset.end;
@@ -1790,6 +1858,7 @@ stage.addEventListener('pointermove',e=>{
         if(act.tree){const nb={x:it.x,y:it.y,w:it.w,h:it.h};if(e.ctrlKey||e.metaKey){placeTree(it,s,s,act.tree);Object.assign(it,nb)}else placeTree(it,s,nb,act.tree)}
         applyLayouts()}
       render();break}
+    case'scale':scaleMove(e,act,w);break;
     case'crop':cropMove(e,act);break;
     case'plink':{act.w=w;const f=protoFrameAt(w);act.hover=f&&f!==act.it&&f!==topFrameOf(act.it)?f.id:null;drawOverlay();break}
     case'connEnd':{const t=itemAtWorld(w);act.c[act.end]=t&&t.type!=='frame'?{id:t.id}:{x:w.x,y:w.y};if(t&&act.c[act.end==='from'?'to':'from'].id===t.id)act.c[act.end]={x:w.x,y:w.y};render();break}
@@ -1820,6 +1889,7 @@ function endPtr(e){
     case'pan':saveView();if(a.tap&&a.clearSel&&sel.size){sel.clear();break}renderView();return;
     case'move':if(a.moved){const mv=[...sel].map(byId).filter(Boolean);for(const it of mv){if(it.parent){const p=byId(it.parent);if(p&&!sel.has(p.id)){const b=bbox(it),f=bbox(p);if(b.x>f.x+f.w||b.x+b.w<f.x||b.y>f.y+f.h||b.y+b.h<f.y)delete it.parent}}}relayoutMembership(mv);save()}else if(!e.shiftKey&&!e.metaKey&&!e.ctrlKey&&sel.size>1){const it=hitItem(e);if(it)sel=new Set([it.id])}break;
     case'resize':case'connEnd':save();break;
+    case'scale':if(a.moved)save();break;
     case'crop':a.done=true;hoverCursor(e);if(a.moved)save();else if(!a.h&&!a.last&&hitItem(e)===a.it)sel.delete(a.it.id);break;   // a plain Ctrl-click still deselects
     case'pnode':break;
     case'pclose':finishPen(true);break;
@@ -1942,6 +2012,7 @@ addEventListener('keydown',e=>{
   if(m&&e.altKey&&e.code==='KeyC'){e.preventDefault();if(sel.size)copyProps();return}
   if(m&&e.altKey&&e.code==='KeyV'){e.preventDefault();if(sel.size)pasteProps();return}
   if(m&&e.altKey&&e.code==='KeyG'&&mode!=='jam'){e.preventDefault();if(sel.size)doEdit('wrap')();return}
+  if(m&&e.altKey&&e.code==='KeyT'){e.preventDefault();if(sel.size>1)doEdit('arr-tidy')();return}
   if(m&&e.altKey&&e.code==='KeyM'){e.preventDefault();useAsMask();return}
   if(m&&e.altKey&&e.code==='KeyK'&&mode==='design'){e.preventDefault();const its=selList();if(its.length)doEdit('component')();return}
   if(m&&e.altKey&&e.code==='KeyB'&&mode==='design'){e.preventDefault();const its=selList();if(its.length===1&&its[0].instanceOf)doEdit('detach')();return}
@@ -2125,6 +2196,7 @@ function itemMenu(w){const its=selList();if(!its.length)return[];const one=its.l
     {label:'Send backward',hint:MOD+'[',fn:doEdit('backward')},
     {label:'Send to back',hint:ALT+MOD+'[',fn:doEdit('back')},
     {sep:true},
+    its.length>1&&unitsOf(its).length>1&&{label:'Arrange',sub:arrangeItems()},
     its.length>1&&(grouped?{label:'Ungroup',hint:SHIFT+MOD+'G',fn:doEdit('ungroup')}:{label:'Group selection',hint:MOD+'G',fn:doEdit('group')}),
     nonConn.length&&!J&&{label:'Frame selection',hint:ALT+MOD+'G',fn:doEdit('wrap')},
     nonConn.length&&D&&!(one&&t==='frame')&&{label:'Add auto layout',hint:SHIFT+'A',fn:doEdit('wrap-layout')},
